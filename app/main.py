@@ -52,6 +52,10 @@ from app.services.strategy_service import (
     get_campaign_export_path,
     list_tenant_campaigns,
 )
+from app.services.temporal_service import (
+    get_tenant_temporal_summary,
+    train_tenant_temporal_churn,
+)
 
 
 def create_app(
@@ -316,6 +320,29 @@ def create_app(
             limit=limit,
             offset=offset,
         )
+
+    @fastapi_app.post("/api/v1/workspace/{slug}/churn/temporal/train", tags=["ML Temporal 21d"])
+    def workspace_temporal_churn_train(
+        slug: str,
+        n_players: int = Query(default=350, ge=80, le=1000),
+        authorization: str | None = Header(default=None),
+    ) -> dict[str, Any]:
+        clean_slug, _payload, _user_out = _authorize_workspace(slug, authorization)
+        return train_tenant_temporal_churn(
+            active_db_url,
+            clean_slug,
+            n_players=n_players,
+            dataset_path=dataset_path_override,
+            models_dir=models_dir_override,
+        )
+
+    @fastapi_app.get("/api/v1/workspace/{slug}/churn/temporal/summary", tags=["ML Temporal 21d"])
+    def workspace_temporal_churn_summary(
+        slug: str,
+        authorization: str | None = Header(default=None),
+    ) -> dict[str, Any]:
+        clean_slug, _payload, _user_out = _authorize_workspace(slug, authorization)
+        return get_tenant_temporal_summary(active_db_url, clean_slug)
 
     @fastapi_app.post("/api/v1/workspace/{slug}/campaigns/generate", tags=["AI Strategist"])
     def workspace_campaign_generate(
