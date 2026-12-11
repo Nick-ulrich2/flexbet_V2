@@ -1,0 +1,62 @@
+"""Client Gemini structuré V2 avec fallback de modèles."""
+
+from __future__ import annotations
+
+import logging
+import time
+from typing import TypeVar
+
+from google import genai
+from google.genai import types
+from pydantic import BaseModel
+
+from app.core.config import Settings, get_settings
+
+logger = logging.getLogger(__name__)
+T = TypeVar("T", bound=BaseModel)
+
+
+def generate_structured_output(
+    user_prompt: str,
+    system_prompt: str,
+    response_schema: type[T],
+    temperature: float = 0.2,
+    use_prod_fallback: bool = False,
+    settings: Settings | None = None,
+) -> tuple[T, str]:
+    """Appelle Gemini avec validation Pydantic et retourne (objet_valide, nom_modele)."""
+    cfg = settings or get_settings()
+    if not cfg.gemini_api_key:
+        raise RuntimeError("GEMINI_API_KEY manquante dans .env.")
+
+    client = genai.Client(api_key=cfg.gemini_api_key)
+    candidates = list(cfg.gemini_prod_models) if use_prod_fallback else [cfg.gemini_dev_model]
+    if not candidates:
+        candidates = ["gemini-3.5-flash-lite"]
+
+    gen_config = types.GenerateContentConfig(
+        system_instruction=system_prompt,
+        temperature=temperature,
+        response_mime_type="application/json",
+        response_schema=response_schema,
+    )
+
+    last_error: Exception | None = None
+    for idx, model_name in enumerate(candidates):
+        try:
+            response = client.models.generate_content(
+                model=model_name,
+                contents=user_prompt,
+                config=gen_config,
+            )
+            if not response.text:
+                raise RuntimeError("Réponse vide renvoyée par l'API Gemini.")
+            parsed = response_schema.model_validate_json(response.text)
+            return parsed, model_name
+        except Exception as exc:
+            last_error = exc
+            logger.warning("Échec Gemini sur %s : %s", model_name, exc)
+            if idx < len(candidates) - 1:
+                time.sleep(1.0)
+
+    raise RuntimeError(f"Échec Gemini ({candidates}) : {last_error}")

@@ -1,0 +1,75 @@
+"""Schémas Pydantic V2 pour l'IA Stratège, les SMS adaptables et la planification email."""
+
+from __future__ import annotations
+
+from typing import Literal
+
+from pydantic import BaseModel, Field
+
+
+class MatchRecommendation(BaseModel):
+    match_label: str = Field(..., description="Ex: Arsenal vs Chelsea")
+    competition: str = Field(..., description="Compétition issue du flux sportif légal")
+    kickoff_time_utc: str = Field(..., description="Date/heure UTC exacte du match")
+    suggested_odds_angle: str = Field(..., description="Cotes 1-X-2 observées et angle de réactivation")
+    campaign_hook: str = Field(..., description="Accroche marketing factuelle liée au match")
+
+
+class SmsCampaignDraft(BaseModel):
+    sms_text: str = Field(
+        ...,
+        min_length=20,
+        max_length=320,
+        description=(
+            "SMS marketing court et adaptable incluant explicitement la note "
+            "[Ajouter promo/offre dispo sur la plateforme si nécessaire], le match phare et le lien du site."
+        ),
+    )
+    promo_placeholder_note: str = Field(
+        default="[Ajouter promo/offre dispo sur la plateforme si nécessaire]",
+        description="Note explicite indiquant au marketeur où insérer une promotion active.",
+    )
+    target_url: str = Field(..., description="URL officielle de la marque (ex: https://primebet.co.zw)")
+    featured_match: str = Field(..., description="Match phare mis en avant dans le SMS")
+
+
+class CampaignKPIs(BaseModel):
+    primary_metric: str = Field(..., description="Indicateur principal de succès (ex: taux de réactivation 14j)")
+    target_horizon_days: int = Field(..., ge=1, le=90, description="Horizon d'évaluation en jours")
+    success_criteria: list[str] = Field(..., min_length=1, description="Critères mesurables de succès")
+
+
+class MarketingBriefV2(BaseModel):
+    brief_title: str = Field(..., description="Titre exécutif court du cahier des charges")
+    brand_name: str = Field(..., description="Nom officiel de la marque cible")
+    target_segment: str = Field(..., description="Nom exact du persona ciblé")
+    eligible_critical_players: int = Field(..., ge=0, description="Joueurs critiques éligibles hors Jeu Responsable")
+    responsible_gambling_excluded_count: int = Field(..., ge=0, description="Joueurs exclus pour drapeau Jeu Responsable")
+    recommended_lever: str = Field(..., description="Levier marketing prioritaire")
+    campaign_objective: str = Field(..., description="Objectif chiffré incluant le GGR mensuel à risque en USD")
+    mechanics: list[str] = Field(..., min_length=1, description="Mécanique opérationnelle en USD")
+    local_payment_integration: list[str] = Field(..., min_length=1, description="Moyens de paiement locaux à sécuriser")
+    operational_instructions: list[str] = Field(..., min_length=1, description="Étapes claires pour l'équipe CRM")
+    compliance_guardrails: list[str] = Field(..., min_length=1, description="Garde-fous Jeu Responsable et budget")
+    featured_matches: list[MatchRecommendation] = Field(..., min_length=1, description="Matchs réels du flux légal")
+    sms_draft: SmsCampaignDraft
+    kpis: CampaignKPIs
+
+
+class CampaignGenerateRequest(BaseModel):
+    target_persona: str = Field(min_length=2, max_length=120)
+    lever: str = Field(default="Réactivation Match Phare & Rétention", min_length=2, max_length=120)
+    promo_note: str | None = Field(default=None, max_length=200)
+    use_prod_fallback: bool = False
+
+
+class EmailScheduleCreate(BaseModel):
+    recipient_email: str = Field(min_length=5, max_length=160)
+    frequency: Literal["daily", "weekly", "monthly"] = "weekly"
+    include_pdf: bool = True
+    include_excel: bool = True
+
+
+class EmailSendNowRequest(BaseModel):
+    recipient_email: str | None = Field(default=None, max_length=160)
+    campaign_id: str | None = Field(default=None, max_length=64)
