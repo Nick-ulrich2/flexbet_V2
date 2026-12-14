@@ -35,7 +35,7 @@ def train_tenant_temporal_churn(
     db_target: str | Path,
     tenant_slug: str,
     n_players: int = 350,
-    n_days: int = 84,
+    n_days: int = 105,
     dataset_path: Path | None = None,
     models_dir: Path | None = None,
 ) -> dict[str, Any]:

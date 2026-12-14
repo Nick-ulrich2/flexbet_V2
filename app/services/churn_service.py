@@ -38,7 +38,7 @@ def resolve_tenant_dataset_path(tenant_slug: str) -> Path:
     if seed_candidate.exists():
         return seed_candidate
 
-    if clean_slug == "primebet" and DEFAULT_DATASET_PATH.exists():
+    if clean_slug in {"plateforme-bet-1", "primebet"} and DEFAULT_DATASET_PATH.exists():
         return DEFAULT_DATASET_PATH
 
     raise CollectorError(

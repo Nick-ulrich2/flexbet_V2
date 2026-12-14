@@ -18,7 +18,7 @@ class TestDay2Auth(unittest.TestCase):
         db_url = f"sqlite:///{(Path(tmpdir) / 'day2.db').as_posix()}"
         db_path = init_database(db_url)
         seed_default_users(db_path)
-        return create_app(database_url=db_url)
+        return create_app(database_url=db_url, enable_scheduler=False)
 
     def test_login_success_and_wrong_password(self) -> None:
         with tempfile.TemporaryDirectory() as tmpdir:
@@ -30,15 +30,15 @@ class TestDay2Auth(unittest.TestCase):
                     "POST",
                     "/api/v1/auth/login",
                     body_dict={
-                        "tenant_slug": "primebet",
-                        "email": "foster@primebet.co.zw",
-                        "password": "Primebet#2026",
+                        "tenant_slug": "plateforme-bet-1",
+                        "email": "manager@bet-platform-1.local",
+                        "password": "BetPlat1#2026",
                     },
                 )
             )
             self.assertEqual(status_ok, 200)
             self.assertIn("access_token", data_ok)
-            self.assertEqual(data_ok["user"]["tenant_slug"], "primebet")
+            self.assertEqual(data_ok["user"]["tenant_slug"], "plateforme-bet-1")
 
             status_bad, _ = asyncio.run(
                 _asgi_request(
@@ -46,8 +46,8 @@ class TestDay2Auth(unittest.TestCase):
                     "POST",
                     "/api/v1/auth/login",
                     body_dict={
-                        "tenant_slug": "primebet",
-                        "email": "foster@primebet.co.zw",
+                        "tenant_slug": "plateforme-bet-1",
+                        "email": "manager@bet-platform-1.local",
                         "password": "MauvaisPassword",
                     },
                 )
@@ -64,9 +64,9 @@ class TestDay2Auth(unittest.TestCase):
                     "POST",
                     "/api/v1/auth/login",
                     body_dict={
-                        "tenant_slug": "wandabet",
-                        "email": "foster@primebet.co.zw",
-                        "password": "Primebet#2026",
+                        "tenant_slug": "plateforme-bet-2",
+                        "email": "manager@bet-platform-1.local",
+                        "password": "BetPlat1#2026",
                     },
                 )
             )
@@ -78,15 +78,15 @@ class TestDay2Auth(unittest.TestCase):
                     "POST",
                     "/api/v1/auth/login",
                     body_dict={
-                        "tenant_slug": "wandabet",
-                        "email": "admin@flexbet-group.local",
+                        "tenant_slug": "plateforme-bet-2",
+                        "email": "admin@bet-group.local",
                         "password": "AdminPass#2026",
                     },
                 )
             )
             self.assertEqual(status_admin, 200)
             self.assertEqual(data_admin["user"]["role"], "group_admin")
-            self.assertEqual(data_admin["user"]["tenant_slug"], "wandabet")
+            self.assertEqual(data_admin["user"]["tenant_slug"], "plateforme-bet-2")
 
     def test_auth_me_and_workspace_isolation(self) -> None:
         with tempfile.TemporaryDirectory() as tmpdir:
@@ -101,9 +101,9 @@ class TestDay2Auth(unittest.TestCase):
                     "POST",
                     "/api/v1/auth/login",
                     body_dict={
-                        "tenant_slug": "primebet",
-                        "email": "foster@primebet.co.zw",
-                        "password": "Primebet#2026",
+                        "tenant_slug": "plateforme-bet-1",
+                        "email": "manager@bet-platform-1.local",
+                        "password": "BetPlat1#2026",
                     },
                 )
             )
@@ -111,19 +111,29 @@ class TestDay2Auth(unittest.TestCase):
 
             status_me, data_me = asyncio.run(_asgi_request(asgi_app, "GET", "/api/v1/auth/me", extra_headers=headers))
             self.assertEqual(status_me, 200)
-            self.assertEqual(data_me["email"], "foster@primebet.co.zw")
+            self.assertEqual(data_me["email"], "manager@bet-platform-1.local")
 
             status_ctx_ok, data_ctx_ok = asyncio.run(
-                _asgi_request(asgi_app, "GET", "/api/v1/workspace/primebet/context", extra_headers=headers)
+                _asgi_request(asgi_app, "GET", "/api/v1/workspace/plateforme-bet-1/context", extra_headers=headers)
             )
             self.assertEqual(status_ctx_ok, 200)
-            self.assertEqual(data_ctx_ok["tenant"]["slug"], "primebet")
+            self.assertEqual(data_ctx_ok["tenant"]["slug"], "plateforme-bet-1")
             self.assertEqual(data_ctx_ok["counts"], {"matches": 0, "promotions": 0, "player_events": 0})
 
             status_ctx_forbidden, _ = asyncio.run(
-                _asgi_request(asgi_app, "GET", "/api/v1/workspace/wandabet/context", extra_headers=headers)
+                _asgi_request(asgi_app, "GET", "/api/v1/workspace/plateforme-bet-2/context", extra_headers=headers)
             )
             self.assertEqual(status_ctx_forbidden, 403)
+
+            # Déconnexion (logout) révoque le jeton immédiatement -> /auth/me doit renvoyer 401
+            status_out, body_out = asyncio.run(
+                _asgi_request(asgi_app, "POST", "/api/v1/auth/logout", extra_headers=headers)
+            )
+            self.assertEqual(status_out, 200)
+            self.assertEqual(body_out["status"], "logged_out")
+
+            status_revoked, _ = asyncio.run(_asgi_request(asgi_app, "GET", "/api/v1/auth/me", extra_headers=headers))
+            self.assertEqual(status_revoked, 401)
 
 
 if __name__ == "__main__":

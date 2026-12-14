@@ -2,9 +2,10 @@
 
 from __future__ import annotations
 
+import asyncio
+from contextlib import asynccontextmanager, suppress
 import json
 import uuid
-from contextlib import asynccontextmanager
 from pathlib import Path
 from typing import Any, Literal
 
@@ -23,6 +24,7 @@ from app.services.auth_service import (
     AuthError,
     authenticate_user,
     get_current_user_from_header,
+    revoke_access_token,
     seed_default_users,
 )
 from app.services.churn_service import (
@@ -39,6 +41,7 @@ from app.services.collector_service import (
 from app.services.email_service import (
     create_email_schedule,
     list_email_schedules,
+    run_due_email_schedules,
     send_tenant_campaign_email,
 )
 from app.services.job_service import (
@@ -65,11 +68,18 @@ def create_app(
     models_dir_override: Path | None = None,
     strategy_generator_override=None,
     exports_dir_override: Path | None = None,
+    enable_scheduler: bool = True,
 ) -> FastAPI:
-    """Construit l'application FastAPI avec cycle de vie SQLAlchemy & reprise sur crash."""
+    """Construit l'application FastAPI avec cycle de vie SQLAlchemy, reprise sur crash & scheduler."""
     settings = get_settings()
     settings.validate_production_security()
     active_db_url = normalize_database_url(database_url or settings.database_url)
+    max_csv_upload_bytes = 10 * 1024 * 1024
+
+    async def _email_scheduler_loop() -> None:
+        while True:
+            await asyncio.sleep(900)
+            await run_in_threadpool(run_due_email_schedules, active_db_url, settings, exports_dir_override)
 
     @asynccontextmanager
     async def lifespan(_app: FastAPI):
@@ -77,7 +87,14 @@ def create_app(
         if settings.app_env != "production":
             seed_default_users(db_target)
         recover_interrupted_jobs(db_target)
-        yield
+        scheduler_task = asyncio.create_task(_email_scheduler_loop()) if enable_scheduler else None
+        try:
+            yield
+        finally:
+            if scheduler_task is not None:
+                scheduler_task.cancel()
+                with suppress(asyncio.CancelledError):
+                    await scheduler_task
 
     fastapi_app = FastAPI(
         title=settings.app_name,
@@ -188,6 +205,10 @@ def create_app(
         user_out, _payload = get_current_user_from_header(active_db_url, authorization, settings)
         return user_out.model_dump()
 
+    @fastapi_app.post("/api/v1/auth/logout", tags=["Auth"])
+    def auth_logout(authorization: str | None = Header(default=None)) -> dict[str, str]:
+        return revoke_access_token(active_db_url, authorization, settings)
+
     @fastapi_app.get("/api/v1/workspace/{slug}/context", tags=["Workspace"])
     def workspace_context(
         slug: str,
@@ -269,7 +290,12 @@ def create_app(
         authorization: str | None = Header(default=None),
     ) -> dict[str, Any]:
         clean_slug, _payload, _user_out = _authorize_workspace(slug, authorization)
+        content_len_hdr = request.headers.get("content-length")
+        if content_len_hdr and content_len_hdr.isdigit() and int(content_len_hdr) > max_csv_upload_bytes:
+            raise CollectorError("Fichier CSV trop volumineux (limite 10 Mo).", status_code=413)
         raw_bytes = await request.body()
+        if len(raw_bytes) > max_csv_upload_bytes:
+            raise CollectorError("Fichier CSV trop volumineux (limite 10 Mo).", status_code=413)
         content_type = (request.headers.get("content-type") or "").lower()
         if "application/json" in content_type:
             try:

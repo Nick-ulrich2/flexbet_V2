@@ -1,4 +1,4 @@
-"""Démonstrateur ML temporel V2 : fenêtre glissante 21j -> prédiction départ sous 21j."""
+"""Démonstrateur ML temporel V2 : fenêtre glissante 21j -> prédiction départ sous 21j (sans fuite)."""
 
 from __future__ import annotations
 
@@ -52,21 +52,20 @@ def generate_synthetic_player_events(
     dataset_path: Path,
     tenant_id: str,
     n_players: int = 350,
-    n_days: int = 84,
+    n_days: int = 105,
     random_state: int = 42,
 ) -> tuple[list[dict[str, Any]], dict[str, dict[str, Any]]]:
-    """Simule 84 jours d'événements datés réalistes à partir des profils USD réels."""
+    """Simule 105 jours (15 semaines) d'événements datés réalistes avec bruit humain."""
     if not dataset_path.exists():
         raise FileNotFoundError(f"Dataset introuvable : {dataset_path}")
 
     df = prepare_usd_dataframe(pd.read_csv(dataset_path))
     rng = np.random.default_rng(random_state)
 
-    # Échantillonnage stratifié si possible (ou complet si petit dataset)
     take = min(n_players, len(df))
     churn_pos = df[df["churn"].astype(int) == 1]
     churn_neg = df[df["churn"].astype(int) == 0]
-    n_pos = min(len(churn_pos), max(take // 3, int(take * 0.35)))
+    n_pos = min(len(churn_pos), max(take // 3, int(take * 0.36)))
     n_neg = min(len(churn_neg), take - n_pos)
     sampled = pd.concat(
         [
@@ -82,27 +81,35 @@ def generate_synthetic_player_events(
     events: list[dict[str, Any]] = []
     player_meta: dict[str, dict[str, Any]] = {}
 
-    # Répartit des trajectoires de décrochage sur [35..80] + joueurs en décrochage final (85..95)
     for idx, row in sampled.iterrows():
         ref = str(row["user_id"])
         is_rg = str(row.get("responsible_gambling_flag", "No")).strip().lower() == "yes"
         avg_bet = max(2.0, float(row["avg_bet_amount_usd"]))
         pay_method = str(row.get("payment_method") or "EcoCash")
         sessions_pw = max(1.0, float(row["gaming_sessions_per_week"]))
-        base_bet_prob = float(np.clip(sessions_pw / 10.0, 0.20, 0.72))
+        base_bet_prob = float(np.clip(sessions_pw / 10.0, 0.18, 0.68))
 
         is_churner = int(row["churn"]) == 1
-        # Mix de décrochages passés (fenêtres train/test) et décrochages en cours (alertes à J0)
         churn_day: int | None = None
+        abrupt_churn = bool(rng.random() < 0.42)
         if is_churner:
-            bucket = idx % 3
+            bucket = idx % 4
             if bucket == 0:
-                churn_day = int(rng.integers(max(30, n_days - 49), max(32, n_days - 23)))
+                churn_day = int(rng.integers(max(35, n_days - 68), max(38, n_days - 43)))
             elif bucket == 1:
-                churn_day = int(rng.integers(max(35, n_days - 20), n_days - 1))
+                churn_day = int(rng.integers(max(45, n_days - 40), max(48, n_days - 22)))
+            elif bucket == 2:
+                churn_day = int(rng.integers(max(60, n_days - 20), n_days - 1))
             else:
-                # Décrochage progressif visible dans les 14 derniers jours (pas encore parti)
-                churn_day = n_days + int(rng.integers(3, 12))
+                # Décrochage progressif en cours à la fin de l'historique (pour alertes à J0)
+                churn_day = n_days + int(rng.integers(3, 14))
+
+        # Bruit humain réaliste : vacances/pauses courtes et pannes Mobile Money fréquentes même chez les fidèles
+        quiet_start: int | None = None
+        quiet_len = 0
+        if not is_churner and rng.random() < 0.45 and n_days > 35:
+            quiet_start = int(rng.integers(15, n_days - 12))
+            quiet_len = int(rng.integers(7, 15))
 
         player_meta[ref] = {
             "responsible_gambling_flag": 1 if is_rg else 0,
@@ -117,17 +124,18 @@ def generate_synthetic_player_events(
             cur_dt = start_day + timedelta(days=d)
             days_before_churn = (churn_day - d) if churn_day is not None else 999
 
-            # Dégradation réaliste dans les 2 à 3 semaines avant décrochage
-            if days_before_churn <= 21:
-                decay_factor = max(0.18, days_before_churn / 21.0)
+            if days_before_churn <= 21 and not abrupt_churn:
+                decay_factor = max(0.45, days_before_churn / 21.0)
                 day_bet_prob = base_bet_prob * decay_factor
-                fail_prob = 0.24 + 0.12 * (1.0 - decay_factor)
+                fail_prob = 0.08 + 0.06 * (1.0 - decay_factor)
+            elif quiet_start is not None and quiet_start <= d < quiet_start + quiet_len:
+                day_bet_prob = base_bet_prob * 0.25
+                fail_prob = 0.09
             else:
                 day_bet_prob = base_bet_prob
-                fail_prob = 0.04 if is_churner else 0.02
+                fail_prob = 0.06 if is_churner else 0.05
 
-            # Login léger indépendant
-            if rng.random() < max(0.15, day_bet_prob * 0.85):
+            if rng.random() < max(0.14, day_bet_prob * 0.85):
                 events.append(
                     {
                         "id": f"ev_{uuid.uuid4().hex[:12]}",
@@ -209,7 +217,6 @@ def build_sliding_window_features(
     if hist.empty:
         return pd.DataFrame()
 
-    # Seuls les joueurs ayant au moins 1 pari dans la fenêtre de 21j sont suivis
     active_bets = hist[hist["event_type"] == "bet_placed"]
     tracked_players = sorted(active_bets["player_ref"].unique())
     if not tracked_players:
@@ -278,7 +285,12 @@ def build_sliding_window_features(
 def _explain_temporal_reasons(row: pd.Series) -> list[str]:
     reasons: list[tuple[float, str]] = []
     if float(row["bets_trend_ratio"]) <= 0.55 and int(row["bets_prev_14d"]) >= 2:
-        reasons.append((3.0, f"Baisse de fréquence paris ({int(row['bets_last_7d'])} sur 7j vs {int(row['bets_prev_14d'])} sur 14j préc.)"))
+        reasons.append(
+            (
+                3.0,
+                f"Baisse de fréquence paris ({int(row['bets_last_7d'])} sur 7j vs {int(row['bets_prev_14d'])} sur 14j préc.)",
+            )
+        )
     if int(row["payment_failures_21d"]) >= 2:
         reasons.append((2.6, f"Échecs de paiement récents ({int(row['payment_failures_21d'])} sur 21j)"))
     if float(row["days_since_last_event"]) >= 5.0:
@@ -300,7 +312,7 @@ def train_and_score_temporal_churn(
     horizon_days: int = 21,
     random_state: int = 42,
 ) -> dict[str, Any]:
-    """Entraîne un vrai modèle temporel (21j passés -> 21j futurs) et score les joueurs actifs."""
+    """Entraîne sans fuite (embargo strict 21j + groupes joueurs disjoints) et score les actifs."""
     if not events:
         raise ValueError("Aucun événement joueur disponible pour le modèle temporel.")
 
@@ -308,20 +320,41 @@ def train_and_score_temporal_churn(
     events_df["dt"] = pd.to_datetime(events_df["event_at_utc"], utc=True)
     max_dt = events_df["dt"].max() + pd.Timedelta(seconds=1)
 
-    train_cutoffs = [max_dt - pd.Timedelta(days=d) for d in (49, 42, 35)]
+    # 1. Séparation stricte des joueurs (0 joueur commun entre train et holdout)
+    all_players = np.array(sorted(events_df["player_ref"].unique()))
+    rng = np.random.default_rng(random_state)
+    shuffled_players = all_players[rng.permutation(len(all_players))]
+    split_idx = max(1, int(round(len(shuffled_players) * 0.70)))
+    train_player_set = set(shuffled_players[:split_idx].tolist())
+    holdout_player_set = set(shuffled_players[split_idx:].tolist())
+
+    train_events = events_df[events_df["player_ref"].isin(train_player_set)]
+    holdout_events = events_df[events_df["player_ref"].isin(holdout_player_set)]
+
+    # 2. Embargo strict >= horizon_days (21j) : dernier label train s'arrête à max_dt - 21j
     holdout_cutoff = max_dt - pd.Timedelta(days=horizon_days)
+    train_cutoffs = [
+        holdout_cutoff - pd.Timedelta(days=horizon_days + 28),
+        holdout_cutoff - pd.Timedelta(days=horizon_days + 14),
+        holdout_cutoff - pd.Timedelta(days=horizon_days),
+    ]
 
     train_frames = [
-        build_sliding_window_features(events_df, c, window_days=window_days, horizon_days=horizon_days, include_label=True)
+        build_sliding_window_features(
+            train_events, c, window_days=window_days, horizon_days=horizon_days, include_label=True
+        )
         for c in train_cutoffs
     ]
     train_df = pd.concat([f for f in train_frames if not f.empty], ignore_index=True)
     test_df = build_sliding_window_features(
-        events_df, holdout_cutoff, window_days=window_days, horizon_days=horizon_days, include_label=True
+        holdout_events, holdout_cutoff, window_days=window_days, horizon_days=horizon_days, include_label=True
     )
 
     if train_df.empty or test_df.empty:
-        raise ValueError("Fenêtres temporelles insuffisantes pour entraîner le modèle 21j -> 21j.")
+        raise ValueError("Historique insuffisant pour l'embargo strict 21j + split par groupe joueur.")
+
+    overlap_players = set(train_df["player_ref"]).intersection(set(test_df["player_ref"]))
+    zero_overlap = len(overlap_players) == 0
 
     y_train = train_df["churn_next_21d"].to_numpy()
     y_test = test_df["churn_next_21d"].to_numpy()
@@ -391,7 +424,6 @@ def train_and_score_temporal_churn(
         for feat, val in pd.Series(perm.importances_mean, index=TEMPORAL_FEATURES).sort_values(ascending=False).head(6).items()
     }
 
-    # Ré-entraînement sur toutes les fenêtres datées connues (train + holdout)
     full_hist_df = pd.concat([train_df, test_df], ignore_index=True)
     prod_pipe = best_pipe.fit(full_hist_df[TEMPORAL_FEATURES], full_hist_df["churn_next_21d"].to_numpy())
 
@@ -400,7 +432,6 @@ def train_and_score_temporal_churn(
     artifact_path = models_dir / f"{tenant_slug}_{version_tag}.joblib"
     joblib.dump(prod_pipe, artifact_path)
 
-    # Scoring des joueurs actifs sur les 21 derniers jours jusqu'à aujourd'hui (hors RG)
     live_df = build_sliding_window_features(
         events_df, max_dt, window_days=window_days, horizon_days=horizon_days, include_label=False
     )
@@ -416,8 +447,10 @@ def train_and_score_temporal_churn(
             if meta.get("responsible_gambling_flag"):
                 continue
             risk = float(row["churn_21d_risk_pct"])
-            horizon = "Décrochage imminent (7-14j)" if risk >= 70.0 else (
-                "Risque sous 2-3 semaines (14-21j)" if risk >= 45.0 else "Activité régulière (>21j)"
+            horizon = (
+                "Décrochage imminent (7-14j)"
+                if risk >= 70.0
+                else ("Risque sous 2-3 semaines (14-21j)" if risk >= 45.0 else "Activité régulière (>21j)")
             )
             alerts.append(
                 {
@@ -436,9 +469,13 @@ def train_and_score_temporal_churn(
 
     metrics_payload = {
         "is_simulated_demo": True,
+        "embargo_days": horizon_days,
+        "zero_player_overlap": zero_overlap,
+        "train_unique_players": int(train_df["player_ref"].nunique()),
+        "holdout_unique_players": int(test_df["player_ref"].nunique()),
         "disclaimer": (
-            "Démonstrateur temporel basé sur des séquences player_events simulées à partir des profils V1 "
-            "(fenêtre 21 jours d'observation -> horizon 21 jours). Prêt à ingérer les vrais logs datés entreprise."
+            "Démonstrateur temporel basé sur 105 jours simulés à partir des profils USD réels "
+            "(fenêtre 21j -> embargo strict 21j + groupes joueurs disjoints -> horizon 21j)."
         ),
         "window_days": window_days,
         "horizon_days": horizon_days,

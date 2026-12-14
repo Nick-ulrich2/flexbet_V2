@@ -76,6 +76,7 @@ class TestDay1Foundation(unittest.TestCase):
                     "001_init_multi_tenant",
                     "002_scrape_jobs_and_player_scores",
                     "003_clean_adapters",
+                    "004_white_label_email_and_revocation",
                 ],
             )
             self.assertEqual(apply_migrations(db_path), [])
@@ -109,9 +110,9 @@ class TestDay1Foundation(unittest.TestCase):
 
             status_list, data_list = asyncio.run(_asgi_request(asgi_app, "GET", "/api/v1/tenants"))
             self.assertEqual(status_list, 200)
-            self.assertEqual([t["slug"] for t in data_list["tenants"]], ["primebet", "wandabet"])
+            self.assertEqual([t["slug"] for t in data_list["tenants"]], ["plateforme-bet-1", "plateforme-bet-2"])
 
-            status_one, data_one = asyncio.run(_asgi_request(asgi_app, "GET", "/api/v1/tenants/primebet"))
+            status_one, data_one = asyncio.run(_asgi_request(asgi_app, "GET", "/api/v1/tenants/plateforme-bet-1"))
             self.assertEqual(status_one, 200)
             self.assertEqual(data_one["primary_color"], "#B10036")
 
@@ -134,7 +135,7 @@ class TestDay1Foundation(unittest.TestCase):
                     asgi_app,
                     "POST",
                     "/api/v1/auth/login",
-                    {"tenant_slug": "primebet", "email": "foster@primebet.co.zw", "password": "Primebet#2026"},
+                    {"tenant_slug": "plateforme-bet-1", "email": "manager@bet-platform-1.local", "password": "BetPlat1#2026"},
                 )
             )
             st_mgr, _ = asyncio.run(
@@ -154,7 +155,7 @@ class TestDay1Foundation(unittest.TestCase):
                     asgi_app,
                     "POST",
                     "/api/v1/auth/login",
-                    {"tenant_slug": "primebet", "email": "admin@flexbet-group.local", "password": "AdminPass#2026"},
+                    {"tenant_slug": "plateforme-bet-1", "email": "admin@bet-group.local", "password": "AdminPass#2026"},
                 )
             )
             admin_hdr = {"Authorization": f"Bearer {admin_login['access_token']}"}

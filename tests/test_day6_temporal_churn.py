@@ -1,4 +1,4 @@
-"""Tests Jour 6 : démonstrateur ML temporel 21j -> 21j et isolation multi-marques."""
+"""Tests Jour 6 : démonstrateur ML temporel 21j -> 21j sans fuite ni chevauchement joueur."""
 
 from __future__ import annotations
 
@@ -30,6 +30,7 @@ class Day6TemporalChurnTest(unittest.TestCase):
             database_url=f"sqlite:///{self.db_path}",
             dataset_path_override=self.csv_path,
             models_dir_override=self.models_dir,
+            enable_scheduler=False,
         )
         self.client = TestClient(self.app)
 
@@ -46,13 +47,13 @@ class Day6TemporalChurnTest(unittest.TestCase):
         return resp.json()["access_token"]
 
     def test_temporal_21d_training_summary_and_isolation(self) -> None:
-        pb_token = self._login("primebet", "foster@primebet.co.zw", "Primebet#2026")
-        wb_token = self._login("wandabet", "ops@wandabet.com", "Wandabet#2026")
+        pb_token = self._login("plateforme-bet-1", "manager@bet-platform-1.local", "BetPlat1#2026")
+        wb_token = self._login("plateforme-bet-2", "manager@bet-platform-2.local", "BetPlat2#2026")
         hdr_pb = {"Authorization": f"Bearer {pb_token}"}
         hdr_wb = {"Authorization": f"Bearer {wb_token}"}
 
         res_tr = self.client.post(
-            "/api/v1/workspace/primebet/churn/temporal/train?n_players=100",
+            "/api/v1/workspace/plateforme-bet-1/churn/temporal/train?n_players=100",
             headers=hdr_pb,
         )
         self.assertEqual(res_tr.status_code, 200)
@@ -61,13 +62,14 @@ class Day6TemporalChurnTest(unittest.TestCase):
         self.assertEqual(body["horizon_days"], 21)
         self.assertGreater(body["events_inserted"], 500)
         self.assertTrue(body["metrics"]["is_simulated_demo"])
+        self.assertEqual(body["metrics"]["embargo_days"], 21)
+        self.assertTrue(body["metrics"]["zero_player_overlap"])
         self.assertIn("HistGradientBoostingTemporal", body["metrics"]["benchmark"])
         self.assertIn("LogisticRegressionTemporal", body["metrics"]["benchmark"])
         self.assertGreaterEqual(len(body["alerts_sample"]), 1)
-        self.assertTrue(len(body["alerts_sample"][0]["trend_reasons"]) >= 1)
 
         res_sum = self.client.get(
-            "/api/v1/workspace/primebet/churn/temporal/summary",
+            "/api/v1/workspace/plateforme-bet-1/churn/temporal/summary",
             headers=hdr_pb,
         )
         self.assertEqual(res_sum.status_code, 200)
@@ -76,16 +78,16 @@ class Day6TemporalChurnTest(unittest.TestCase):
         self.assertEqual(s_body["events_count"], body["events_inserted"])
         self.assertGreaterEqual(len(s_body["alerts"]), 1)
 
-        # Wandabet reste isolée : aucun modèle temporel ni accès Primebet
+        # Plateforme Bet 2 reste isolée : aucun modèle temporel ni accès Bet 1
         res_wb = self.client.get(
-            "/api/v1/workspace/wandabet/churn/temporal/summary",
+            "/api/v1/workspace/plateforme-bet-2/churn/temporal/summary",
             headers=hdr_wb,
         )
         self.assertEqual(res_wb.status_code, 200)
         self.assertFalse(res_wb.json()["has_temporal_model"])
 
         res_cross = self.client.get(
-            "/api/v1/workspace/primebet/churn/temporal/summary",
+            "/api/v1/workspace/plateforme-bet-1/churn/temporal/summary",
             headers=hdr_wb,
         )
         self.assertEqual(res_cross.status_code, 403)

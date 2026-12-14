@@ -118,14 +118,14 @@ class TestDay3Collector(unittest.TestCase):
         self.assertTrue(PromotionRecord.detect_free_bet("Friday Bonus", "Receive FreeBet"))
 
         # Sans clé ODDS_API_KEY, l'adaptateur utilise les affiches démo locales sans crash réseau
-        demo_adapter = LegalSportsFeedAdapter(tenant_slug="primebet", api_key="")
+        demo_adapter = LegalSportsFeedAdapter(tenant_slug="plateforme-bet-1", api_key="")
         demo_batch = demo_adapter.collect_all()
         self.assertGreaterEqual(len(demo_batch.matches), 2)
         self.assertEqual(len(demo_batch.errors), 1)
 
     def test_legal_adapter_full_cascade_and_partial_resilience(self) -> None:
         adapter = LegalSportsFeedAdapter(
-            tenant_slug="primebet",
+            tenant_slug="plateforme-bet-1",
             api_key="test-key",
             fetcher=_fake_legal_sports_fetcher,
         )
@@ -141,22 +141,22 @@ class TestDay3Collector(unittest.TestCase):
             seed_default_users(db_path)
 
             adapter = LegalSportsFeedAdapter(
-                tenant_slug="primebet",
+                tenant_slug="plateforme-bet-1",
                 api_key="test-key",
                 fetcher=_fake_legal_sports_fetcher,
             )
-            asgi_app = create_app(database_url=db_url, scraper_override=adapter)
+            asgi_app = create_app(database_url=db_url, scraper_override=adapter, enable_scheduler=False)
 
-            # Login Mr. Foster sur primebet
+            # Login Manager sur Plateforme Bet 1
             _, login_pb = asyncio.run(
                 _asgi_request(
                     asgi_app,
                     "POST",
                     "/api/v1/auth/login",
                     body_dict={
-                        "tenant_slug": "primebet",
-                        "email": "foster@primebet.co.zw",
-                        "password": "Primebet#2026",
+                        "tenant_slug": "plateforme-bet-1",
+                        "email": "manager@bet-platform-1.local",
+                        "password": "BetPlat1#2026",
                     },
                 )
             )
@@ -164,7 +164,7 @@ class TestDay3Collector(unittest.TestCase):
 
             # Déclenchement collecte légale + vérification BDD
             st_scrape, scrape_data = asyncio.run(
-                _asgi_request(asgi_app, "POST", "/api/v1/workspace/primebet/scrape", extra_headers=headers_pb)
+                _asgi_request(asgi_app, "POST", "/api/v1/workspace/plateforme-bet-1/scrape", extra_headers=headers_pb)
             )
             self.assertEqual(st_scrape, 200)
             self.assertEqual(scrape_data["stored_counts"], {"matches": 2, "promotions": 0, "casino_games": 0})
@@ -172,7 +172,7 @@ class TestDay3Collector(unittest.TestCase):
 
             # Anti-doublon cotes : un 2e appel identique n'insère aucune nouvelle ligne inutile
             _, scrape_again = asyncio.run(
-                _asgi_request(asgi_app, "POST", "/api/v1/workspace/primebet/scrape", extra_headers=headers_pb)
+                _asgi_request(asgi_app, "POST", "/api/v1/workspace/plateforme-bet-1/scrape", extra_headers=headers_pb)
             )
             self.assertEqual(scrape_again["odds_snapshots_inserted"], 0)
 
@@ -185,23 +185,28 @@ class TestDay3Collector(unittest.TestCase):
             after_empty = save_scrape_batch(db_path, "ten_primebet_zw", ScrapeBatch(errors=["upstream 429"]))
             self.assertEqual(after_empty["stored_counts"], {"matches": 2, "promotions": 0, "casino_games": 0})
 
-            # Lecture du marché Primebet (avec pagination)
+            # Lecture du marché Plateforme Bet 1 (avec pagination)
             st_mkt, mkt_data = asyncio.run(
-                _asgi_request(asgi_app, "GET", "/api/v1/workspace/primebet/market?limit=1&offset=0", extra_headers=headers_pb)
+                _asgi_request(
+                    asgi_app,
+                    "GET",
+                    "/api/v1/workspace/plateforme-bet-1/market?limit=1&offset=0",
+                    extra_headers=headers_pb,
+                )
             )
             self.assertEqual(st_mkt, 200)
             self.assertEqual(mkt_data["counts"]["matches"], 2)
             self.assertEqual(len(mkt_data["matches"]), 1)
 
-            # Cloisonnement : Mr. Foster interdit sur wandabet
+            # Cloisonnement : Manager Bet 1 interdit sur Plateforme Bet 2
             st_403, _ = asyncio.run(
-                _asgi_request(asgi_app, "GET", "/api/v1/workspace/wandabet/market", extra_headers=headers_pb)
+                _asgi_request(asgi_app, "GET", "/api/v1/workspace/plateforme-bet-2/market", extra_headers=headers_pb)
             )
             self.assertEqual(st_403, 403)
 
-            # Et wandabet reste bien vide en base (isolation par tenant_id)
-            wandabet_snap = get_tenant_market_snapshot(db_path, "wandabet")
-            self.assertEqual(wandabet_snap["counts"], {"matches": 0, "promotions": 0, "casino_games": 0})
+            # Et Plateforme Bet 2 reste bien vide en base (isolation par tenant_id)
+            bet2_snap = get_tenant_market_snapshot(db_path, "plateforme-bet-2")
+            self.assertEqual(bet2_snap["counts"], {"matches": 0, "promotions": 0, "casino_games": 0})
 
 
 if __name__ == "__main__":

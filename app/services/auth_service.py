@@ -2,9 +2,11 @@
 
 from __future__ import annotations
 
+import os
 import threading
 import time
 from collections import defaultdict
+from datetime import datetime, timezone
 from pathlib import Path
 
 from app.core.config import Settings
@@ -73,25 +75,25 @@ DEFAULT_USERS = [
     {
         "id": "usr_group_admin",
         "tenant_id": None,
-        "email": "admin@flexbet-group.local",
-        "full_name": "Ulrich Admin Groupe",
-        "password": "AdminPass#2026",
+        "email": "admin@bet-group.local",
+        "full_name": "Admin Groupe",
+        "password": os.getenv("DEV_ADMIN_PASSWORD", "AdminPass#2026"),
         "role": "group_admin",
     },
     {
         "id": "usr_primebet_mgr",
         "tenant_id": "ten_primebet_zw",
-        "email": "foster@primebet.co.zw",
-        "full_name": "Mr. Foster",
-        "password": "Primebet#2026",
+        "email": "manager@bet-platform-1.local",
+        "full_name": "Manager Plateforme Bet 1",
+        "password": os.getenv("DEV_BRAND1_PASSWORD", "BetPlat1#2026"),
         "role": "brand_manager",
     },
     {
         "id": "usr_wandabet_mgr",
         "tenant_id": "ten_wandabet",
-        "email": "ops@wandabet.com",
-        "full_name": "Manager Wandabet",
-        "password": "Wandabet#2026",
+        "email": "manager@bet-platform-2.local",
+        "full_name": "Manager Plateforme Bet 2",
+        "password": os.getenv("DEV_BRAND2_PASSWORD", "BetPlat2#2026"),
         "role": "brand_manager",
     },
 ]
@@ -195,6 +197,14 @@ def get_current_user_from_header(
         raise AuthError(str(exc), status_code=401)
 
     with get_connection(db_target) as conn:
+        jti = payload.get("jti")
+        if jti:
+            revoked = conn.execute(
+                "SELECT 1 FROM revoked_tokens WHERE jti = ?",
+                (jti,),
+            ).fetchone()
+            if revoked is not None:
+                raise AuthError("Session révoquée. Veuillez vous reconnecter.", status_code=401)
         user = conn.execute(
             "SELECT * FROM users WHERE id = ? AND is_active = 1",
             (payload["sub"],),
@@ -204,3 +214,27 @@ def get_current_user_from_header(
         raise AuthError("Utilisateur introuvable.", status_code=401)
 
     return _row_to_user_out(user, payload["tenant_slug"]), payload
+
+
+def revoke_access_token(
+    db_target: str | Path,
+    authorization_header: str | None,
+    settings: Settings,
+) -> dict[str, str]:
+    """Révoque le jeton actif (logout) dans revoked_tokens jusqu'à son expiration."""
+    _user_out, payload = get_current_user_from_header(db_target, authorization_header, settings)
+    jti = payload.get("jti") or payload.get("sub", "unknown")
+    exp = int(payload.get("exp") or int(time.time()) + 3600)
+    now_iso = datetime.now(timezone.utc).isoformat()
+
+    with get_connection(db_target) as conn:
+        conn.execute(
+            """
+            INSERT INTO revoked_tokens (jti, revoked_at_utc, expires_at_epoch)
+            VALUES (?, ?, ?)
+            ON CONFLICT (jti) DO NOTHING
+            """,
+            (jti, now_iso, exp),
+        )
+        conn.commit()
+    return {"status": "logged_out", "jti": str(jti)}

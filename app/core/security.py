@@ -6,6 +6,7 @@ import hmac
 import json
 import os
 import time
+import uuid
 
 
 def hash_password(password: str, iterations: int = 100_000) -> str:
@@ -54,10 +55,12 @@ def create_access_token(
 ) -> str:
     """Fabrique un jeton signé 'payload_b64.signature_b64' avec expiration."""
     payload = {
+        "jti": uuid.uuid4().hex,
         "sub": user_id,
         "role": role,
         "tenant_id": tenant_id,
         "tenant_slug": tenant_slug,
+        "iat": int(time.time()),
         "exp": int(time.time()) + expires_minutes * 60,
     }
     body_b64 = _b64_encode(json.dumps(payload, separators=(",", ":")).encode("utf-8"))

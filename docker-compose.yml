@@ -4,7 +4,7 @@ services:
     container_name: betting_v2_postgres
     environment:
       POSTGRES_USER: betting
-      POSTGRES_PASSWORD: betting_secret
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-change_me_in_prod}
       POSTGRES_DB: betting_v2
     ports:
       - "5432:5432"
@@ -25,7 +25,7 @@ services:
     environment:
       APP_ENV: production
       SECRET_KEY: ${SECRET_KEY:-replace-with-secure-64-hex-chars-in-production}
-      DATABASE_URL: postgresql+psycopg://betting:betting_secret@postgres:5432/betting_v2
+      DATABASE_URL: postgresql+psycopg://betting:${POSTGRES_PASSWORD:-change_me_in_prod}@postgres:5432/betting_v2
     depends_on:
       postgres:
         condition: service_healthy

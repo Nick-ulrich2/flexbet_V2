@@ -8,7 +8,7 @@ from typing import TypeVar
 
 from google import genai
 from google.genai import types
-from pydantic import BaseModel
+from pydantic import BaseModel, ValidationError
 
 from app.core.config import Settings, get_settings
 
@@ -53,9 +53,21 @@ def generate_structured_output(
                 raise RuntimeError("Réponse vide renvoyée par l'API Gemini.")
             parsed = response_schema.model_validate_json(response.text)
             return parsed, model_name
-        except Exception as exc:
+        except ValidationError as exc:
+            last_error = exc
+            logger.warning("Schéma invalide retourné par %s : %s", model_name, exc)
+            if idx < len(candidates) - 1:
+                continue
+        except (ValueError, RuntimeError, OSError) as exc:
             last_error = exc
             logger.warning("Échec Gemini sur %s : %s", model_name, exc)
+            if idx < len(candidates) - 1:
+                time.sleep(1.0)
+        except Exception as exc:
+            last_error = exc
+            logger.warning("Erreur API Gemini (%s) sur %s : %s", type(exc).__name__, model_name, exc)
+            if "API_KEY" in str(exc).upper() or "INVALID_ARGUMENT" in str(exc).upper():
+                break
             if idx < len(candidates) - 1:
                 time.sleep(1.0)
 

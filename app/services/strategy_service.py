@@ -152,6 +152,27 @@ Rédige le MarketingBriefV2 complet pour cette enseigne :
             use_prod_fallback=req.use_prod_fallback,
         )
 
+    # Garde-fous stricts : ne jamais laisser le LLM altérer les compteurs SQL ou oublier la balise SMS
+    brief.brand_name = str(tenant["name"])
+    brief.eligible_critical_players = eligible_critical
+    brief.responsible_gambling_excluded_count = excluded_rg
+
+    sms_clean = " ".join(brief.sms_draft.sms_text.split())
+    if (not req.promo_note or not req.promo_note.strip()) and "promo" not in sms_clean.lower():
+        note = " [Ajouter promo/offre dispo si nécessaire]"
+        if len(sms_clean) + len(note) <= 320:
+            sms_clean = sms_clean + note
+        else:
+            sms_clean = sms_clean[: 320 - len(note)].rstrip() + note
+    brief.sms_draft.sms_text = sms_clean
+
+    sms_len = len(sms_clean)
+    sms_meta = {
+        "char_count": sms_len,
+        "gsm_segments": 1 if sms_len <= 160 else (2 if sms_len <= 306 else 3),
+        "exceeds_single_sms": sms_len > 160,
+    }
+
     out_dir = (exports_root or EXPORTS_DIR) / clean_slug
     out_dir.mkdir(parents=True, exist_ok=True)
     stem = f"{_utc_stamp()}_{_slugify(req.target_persona)}"
@@ -163,6 +184,7 @@ Rédige le MarketingBriefV2 complet pour cette enseigne :
         "monthly_ggr_at_risk_usd": monthly_ggr_risk,
         "excluded_rg": excluded_rg,
         "top_drivers": top_drivers,
+        "sms_meta": sms_meta,
     }
     export_brief_to_pdf(brief=brief, output_path=pdf_path, brand_meta=tenant, kpi_meta=kpi_meta)
 
@@ -214,6 +236,7 @@ Rédige le MarketingBriefV2 complet pour cette enseigne :
         "exported_targets_count": len(export_rows),
         "pdf_path": str(pdf_path),
         "excel_path": str(excel_path),
+        "sms_meta": sms_meta,
         "kpi_meta": kpi_meta,
         "brief": brief.model_dump(),
         "created_at_utc": created_at,

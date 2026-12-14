@@ -18,9 +18,9 @@ from app.core.config import PROJECT_ROOT, normalize_database_url
 DEFAULT_TENANTS = [
     {
         "id": "ten_primebet_zw",
-        "slug": "primebet",
-        "name": "Primebet Zimbabwe",
-        "domain": "primebet.co.zw",
+        "slug": "plateforme-bet-1",
+        "name": "Plateforme Bet 1",
+        "domain": "bet-platform-1.local",
         "country_code": "ZW",
         "currency": "USD",
         "primary_color": "#B10036",
@@ -31,9 +31,9 @@ DEFAULT_TENANTS = [
     },
     {
         "id": "ten_wandabet",
-        "slug": "wandabet",
-        "name": "Wandabet",
-        "domain": "wandabet.com",
+        "slug": "plateforme-bet-2",
+        "name": "Plateforme Bet 2",
+        "domain": "bet-platform-2.local",
         "country_code": "ZW",
         "currency": "USD",
         "primary_color": "#18181B",

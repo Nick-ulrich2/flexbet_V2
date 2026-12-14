@@ -1,4 +1,4 @@
-"""Tests Jour 5 : IA Stratège V2, SMS adaptable, export PDF, Excel (.xlsx) et E-mails."""
+"""Tests Jour 5 : IA Stratège V2, garde-fous SQL/SMS, export PDF/Excel et E-mails multi-destinataires."""
 
 from __future__ import annotations
 
@@ -18,6 +18,7 @@ from app.collector.base import BasePlatformScraper, MatchRecord, ScrapeBatch
 from app.db.database import init_database
 from app.main import create_app
 from app.services.auth_service import seed_default_users
+from app.services.email_service import run_due_email_schedules
 from tests.test_day4_jobs_and_ml import _build_synthetic_players_csv
 
 
@@ -40,19 +41,20 @@ class _FakeLegalScraper(BasePlatformScraper):
         )
 
 
-def _fake_strategy_generator(
+def _hallucinating_strategy_generator(
     user_prompt: str,
     system_prompt: str,
     response_schema: type[MarketingBriefV2],
     use_prod_fallback: bool,
 ) -> tuple[MarketingBriefV2, str]:
+    """Simule une IA qui hallucine de mauvais compteurs et oublie la balise promo SMS."""
     assert "<sports_market_data>" in user_prompt
     brief = MarketingBriefV2(
         brief_title="Plan Rétention Premier League — Parieurs Volatils",
-        brand_name="Primebet Zimbabwe",
+        brand_name="MauvaiseMarqueHallucinee",
         target_segment="Parieurs Sportifs Volatils (À Fidéliser)",
-        eligible_critical_players=12,
-        responsible_gambling_excluded_count=27,
+        eligible_critical_players=9999,
+        responsible_gambling_excluded_count=8888,
         recommended_lever="Réactivation Match Phare & Rétention",
         campaign_objective="Récupérer les parieurs sportifs dormants avant Arsenal vs Liverpool.",
         mechanics=["Cibler uniquement les profils hors RG", "Suivre les échecs EcoCash avant envoi"],
@@ -69,12 +71,8 @@ def _fake_strategy_generator(
             )
         ],
         sms_draft=SmsCampaignDraft(
-            sms_text=(
-                "Primebet: Ne ratez pas Arsenal vs Liverpool samedi ! "
-                "[Ajouter promo/offre dispo sur la plateforme si nécessaire] "
-                "Jouez sur https://primebet.co.zw (Jeu responsable 18+)"
-            ),
-            target_url="https://primebet.co.zw",
+            sms_text="Ne ratez pas Arsenal vs Liverpool samedi sur https://bet-platform-1.local",
+            target_url="https://bet-platform-1.local",
             featured_match="Arsenal vs Liverpool",
         ),
         kpis=CampaignKPIs(
@@ -101,11 +99,12 @@ class Day5AIStrategistExportsAndEmailTest(unittest.TestCase):
 
         self.app = create_app(
             database_url=f"sqlite:///{self.db_path}",
-            scraper_override=_FakeLegalScraper("primebet"),
+            scraper_override=_FakeLegalScraper("plateforme-bet-1"),
             dataset_path_override=self.csv_path,
             models_dir_override=self.models_dir,
-            strategy_generator_override=_fake_strategy_generator,
+            strategy_generator_override=_hallucinating_strategy_generator,
             exports_dir_override=self.exports_dir,
+            enable_scheduler=False,
         )
         self.client = TestClient(self.app)
 
@@ -121,63 +120,85 @@ class Day5AIStrategistExportsAndEmailTest(unittest.TestCase):
         self.assertEqual(resp.status_code, 200)
         return resp.json()["access_token"]
 
-    def test_campaign_pdf_excel_and_email_dry_run_end_to_end(self) -> None:
-        pb_token = self._login("primebet", "foster@primebet.co.zw", "Primebet#2026")
-        wb_token = self._login("wandabet", "ops@wandabet.com", "Wandabet#2026")
+    def test_campaign_guardrails_pdf_excel_and_multi_recipient_emails(self) -> None:
+        pb_token = self._login("plateforme-bet-1", "manager@bet-platform-1.local", "BetPlat1#2026")
+        wb_token = self._login("plateforme-bet-2", "manager@bet-platform-2.local", "BetPlat2#2026")
         hdr_pb = {"Authorization": f"Bearer {pb_token}"}
         hdr_wb = {"Authorization": f"Bearer {wb_token}"}
 
         # 1. Entraînement ML pour avoir segments & scores
-        res_tr = self.client.post("/api/v1/workspace/primebet/churn/train", headers=hdr_pb)
+        res_tr = self.client.post("/api/v1/workspace/plateforme-bet-1/churn/train", headers=hdr_pb)
         self.assertEqual(res_tr.status_code, 200)
 
-        # 2. Génération IA Stratège + SMS + PDF + Excel
+        # 2. Génération IA Stratège + vérif garde-fous post-LLM
         res_gen = self.client.post(
-            "/api/v1/workspace/primebet/campaigns/generate",
+            "/api/v1/workspace/plateforme-bet-1/campaigns/generate",
             json={"target_persona": "Parieurs Sportifs Volatils (À Fidéliser)"},
             headers=hdr_pb,
         )
         self.assertEqual(res_gen.status_code, 200)
         cmp_res = res_gen.json()
         cmp_id = cmp_res["campaign_id"]
-        self.assertIn("[Ajouter promo/offre", cmp_res["brief"]["sms_draft"]["sms_text"])
+
+        # Les compteurs SQL réels ont écrasé les hallucinations 9999 / 8888 / MauvaiseMarqueHallucinee
+        self.assertEqual(cmp_res["brief"]["brand_name"], "Plateforme Bet 1")
+        self.assertNotEqual(cmp_res["brief"]["eligible_critical_players"], 9999)
+        self.assertEqual(cmp_res["brief"]["responsible_gambling_excluded_count"], 22)
+        self.assertIn("promo", cmp_res["brief"]["sms_draft"]["sms_text"].lower())
+        self.assertIn("gsm_segments", cmp_res["sms_meta"])
         self.assertTrue(Path(cmp_res["pdf_path"]).exists())
         self.assertTrue(Path(cmp_res["excel_path"]).exists())
 
         # 3. Téléchargement PDF & Excel + blocage cross-tenant (403)
-        res_pdf = self.client.get(f"/api/v1/workspace/primebet/campaigns/{cmp_id}/pdf", headers=hdr_pb)
+        res_pdf = self.client.get(f"/api/v1/workspace/plateforme-bet-1/campaigns/{cmp_id}/pdf", headers=hdr_pb)
         self.assertEqual(res_pdf.status_code, 200)
         self.assertTrue(res_pdf.content.startswith(b"%PDF"))
 
-        res_xls = self.client.get(f"/api/v1/workspace/primebet/campaigns/{cmp_id}/excel", headers=hdr_pb)
+        res_xls = self.client.get(f"/api/v1/workspace/plateforme-bet-1/campaigns/{cmp_id}/excel", headers=hdr_pb)
         self.assertEqual(res_xls.status_code, 200)
         self.assertTrue(res_xls.content.startswith(b"PK"))
 
-        res_cross = self.client.get(f"/api/v1/workspace/primebet/campaigns/{cmp_id}/pdf", headers=hdr_wb)
+        res_cross = self.client.get(f"/api/v1/workspace/plateforme-bet-1/campaigns/{cmp_id}/pdf", headers=hdr_wb)
         self.assertEqual(res_cross.status_code, 403)
 
-        # 4. Planification & envoi E-mail (dry_run_eml sans SMTP prod)
-        res_sch = self.client.post(
-            "/api/v1/workspace/primebet/email-schedules",
-            json={"recipient_email": "crm@primebet.co.zw", "frequency": "weekly"},
+        # 4. Multi-destinataires + respect strict des drapeaux include_pdf / include_excel
+        r1 = self.client.post(
+            "/api/v1/workspace/plateforme-bet-1/email-schedules",
+            json={"recipient_email": "crm1@bet-platform-1.local", "frequency": "daily", "include_pdf": True, "include_excel": True},
             headers=hdr_pb,
         )
-        self.assertEqual(res_sch.status_code, 201)
-        self.assertEqual(res_sch.json()["frequency"], "weekly")
+        self.assertEqual(r1.status_code, 201)
 
+        r2 = self.client.post(
+            "/api/v1/workspace/plateforme-bet-1/email-schedules",
+            json={"recipient_email": "crm2@bet-platform-1.local", "frequency": "weekly", "include_pdf": False, "include_excel": True},
+            headers=hdr_pb,
+        )
+        self.assertEqual(r2.status_code, 201)
+
+        # Le scheduler automatique trouve et exécute les 2 planifications échues
+        due_runs = run_due_email_schedules(self.db_path, exports_root=self.exports_dir)
+        self.assertEqual(len(due_runs), 2)
+
+        by_email = {d["recipient_email"]: d for d in due_runs}
+        self.assertEqual(len(by_email["crm1@bet-platform-1.local"]["attachments"]), 2)
+        self.assertEqual(len(by_email["crm2@bet-platform-1.local"]["attachments"]), 1)
+        self.assertTrue(by_email["crm2@bet-platform-1.local"]["attachments"][0].endswith(".xlsx"))
+
+        # Un second passage immédiat n'envoie rien (car last_sent_at_utc vient d'être mis à jour)
+        self.assertEqual(run_due_email_schedules(self.db_path, exports_root=self.exports_dir), [])
+
+        # send-now manuel touche bien les 2 destinataires actifs (plus de LIMIT 1)
         res_send = self.client.post(
-            "/api/v1/workspace/primebet/email-schedules/send-now",
+            "/api/v1/workspace/plateforme-bet-1/email-schedules/send-now",
             json={},
             headers=hdr_pb,
         )
         self.assertEqual(res_send.status_code, 200)
         send_res = res_send.json()
-        self.assertEqual(send_res["status"], "dry_run_eml")
-        self.assertEqual(len(send_res["attachments"]), 2)
-        eml_file = Path(send_res["eml_path"])
-        self.assertTrue(eml_file.exists())
-        eml_text = eml_file.read_text(encoding="utf-8", errors="ignore")
-        self.assertIn("Primebet Zimbabwe", eml_text)
+        self.assertEqual(send_res["sent_count"], 2)
+        eml_text = Path(send_res["eml_path"]).read_text(encoding="utf-8", errors="ignore")
+        self.assertIn("Plateforme Bet 1", eml_text)
 
 
 if __name__ == "__main__":

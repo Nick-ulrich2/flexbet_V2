@@ -120,12 +120,13 @@ class Day4JobsAndMLTestCase(unittest.TestCase):
         init_database(f"sqlite:///{self.db_path}")
         seed_default_users(self.db_path)
 
-        self.scraper = _TwoSpeedFakeScraper("primebet")
+        self.scraper = _TwoSpeedFakeScraper("plateforme-bet-1")
         self.app = create_app(
             database_url=f"sqlite:///{self.db_path}",
             scraper_override=self.scraper,
             dataset_path_override=self.csv_path,
             models_dir_override=self.models_dir,
+            enable_scheduler=False,
         )
 
     def tearDown(self) -> None:
@@ -144,14 +145,14 @@ class Day4JobsAndMLTestCase(unittest.TestCase):
         return body["access_token"]
 
     def test_async_scrape_job_202_and_tenant_isolation(self) -> None:
-        prime_token = self._login("primebet", "foster@primebet.co.zw", "Primebet#2026")
-        wanda_token = self._login("wandabet", "ops@wandabet.com", "Wandabet#2026")
+        prime_token = self._login("plateforme-bet-1", "manager@bet-platform-1.local", "BetPlat1#2026")
+        wanda_token = self._login("plateforme-bet-2", "manager@bet-platform-2.local", "BetPlat2#2026")
 
         status, body = asyncio.run(
             _asgi_request(
                 self.app,
                 "POST",
-                "/api/v1/workspace/primebet/scrape?mode=fast&async=true",
+                "/api/v1/workspace/plateforme-bet-1/scrape?mode=fast&async=true",
                 extra_headers={"authorization": f"Bearer {prime_token}"},
             )
         )
@@ -165,7 +166,7 @@ class Day4JobsAndMLTestCase(unittest.TestCase):
                 _asgi_request(
                     self.app,
                     "GET",
-                    f"/api/v1/workspace/primebet/scrape/jobs/{job_id}",
+                    f"/api/v1/workspace/plateforme-bet-1/scrape/jobs/{job_id}",
                     extra_headers={"authorization": f"Bearer {prime_token}"},
                 )
             )
@@ -184,21 +185,21 @@ class Day4JobsAndMLTestCase(unittest.TestCase):
             _asgi_request(
                 self.app,
                 "GET",
-                f"/api/v1/workspace/primebet/scrape/jobs/{job_id}",
+                f"/api/v1/workspace/plateforme-bet-1/scrape/jobs/{job_id}",
                 extra_headers={"authorization": f"Bearer {wanda_token}"},
             )
         )
         self.assertEqual(st_forbidden, 403)
 
     def test_v2_ml_training_usd_rg_exclusion_and_isolation(self) -> None:
-        prime_token = self._login("primebet", "foster@primebet.co.zw", "Primebet#2026")
-        wanda_token = self._login("wandabet", "ops@wandabet.com", "Wandabet#2026")
+        prime_token = self._login("plateforme-bet-1", "manager@bet-platform-1.local", "BetPlat1#2026")
+        wanda_token = self._login("plateforme-bet-2", "manager@bet-platform-2.local", "BetPlat2#2026")
 
         st, train_res = asyncio.run(
             _asgi_request(
                 self.app,
                 "POST",
-                "/api/v1/workspace/primebet/churn/train",
+                "/api/v1/workspace/plateforme-bet-1/churn/train",
                 extra_headers={"authorization": f"Bearer {prime_token}"},
             )
         )
@@ -216,7 +217,7 @@ class Day4JobsAndMLTestCase(unittest.TestCase):
             _asgi_request(
                 self.app,
                 "GET",
-                "/api/v1/workspace/primebet/churn/summary",
+                "/api/v1/workspace/plateforme-bet-1/churn/summary",
                 extra_headers={"authorization": f"Bearer {prime_token}"},
             )
         )
@@ -229,7 +230,7 @@ class Day4JobsAndMLTestCase(unittest.TestCase):
             _asgi_request(
                 self.app,
                 "GET",
-                "/api/v1/workspace/primebet/churn/targets?limit=50",
+                "/api/v1/workspace/plateforme-bet-1/churn/targets?limit=50",
                 extra_headers={"authorization": f"Bearer {prime_token}"},
             )
         )
@@ -242,7 +243,7 @@ class Day4JobsAndMLTestCase(unittest.TestCase):
             _asgi_request(
                 self.app,
                 "GET",
-                "/api/v1/workspace/wandabet/churn/summary",
+                "/api/v1/workspace/plateforme-bet-2/churn/summary",
                 extra_headers={"authorization": f"Bearer {wanda_token}"},
             )
         )
@@ -253,31 +254,47 @@ class Day4JobsAndMLTestCase(unittest.TestCase):
             _asgi_request(
                 self.app,
                 "GET",
-                "/api/v1/workspace/primebet/churn/targets",
+                "/api/v1/workspace/plateforme-bet-1/churn/targets",
                 extra_headers={"authorization": f"Bearer {wanda_token}"},
             )
         )
         self.assertEqual(st_cross, 403)
 
     def test_per_tenant_dataset_isolation_and_csv_import(self) -> None:
-        # Wandabet n'a pas de seed partagé par défaut : doit échouer proprement en 404 sans voler les données Primebet
         with self.assertRaises(Exception):
-            resolve_tenant_dataset_path("wandabet_unconfigured")
+            resolve_tenant_dataset_path("plateforme-bet-nonconfig")
 
-        app_strict = create_app(database_url=f"sqlite:///{self.db_path}", models_dir_override=self.models_dir)
-        wanda_token = self._login("wandabet", "ops@wandabet.com", "Wandabet#2026")
+        app_strict = create_app(
+            database_url=f"sqlite:///{self.db_path}",
+            models_dir_override=self.models_dir,
+            enable_scheduler=False,
+        )
+        wanda_token = self._login("plateforme-bet-2", "manager@bet-platform-2.local", "BetPlat2#2026")
 
         # Import invalide refusé (400)
         st_bad_csv, _ = asyncio.run(
             _asgi_request(
                 app_strict,
                 "POST",
-                "/api/v1/workspace/wandabet/players/import",
+                "/api/v1/workspace/plateforme-bet-2/players/import",
                 {"csv_content": "user_id,age\nW1,30\n"},
                 extra_headers={"authorization": f"Bearer {wanda_token}"},
             )
         )
         self.assertEqual(st_bad_csv, 400)
+
+        # Plafond 10 Mo appliqué (413 Payload Too Large)
+        oversized = "x" * (10 * 1024 * 1024 + 64)
+        st_413, _ = asyncio.run(
+            _asgi_request(
+                app_strict,
+                "POST",
+                "/api/v1/workspace/plateforme-bet-2/players/import",
+                {"csv_content": oversized},
+                extra_headers={"authorization": f"Bearer {wanda_token}"},
+            )
+        )
+        self.assertEqual(st_413, 413)
 
         # Import valide accepté puis nettoyé
         csv_text = self.csv_path.read_text(encoding="utf-8")
@@ -285,13 +302,13 @@ class Day4JobsAndMLTestCase(unittest.TestCase):
             _asgi_request(
                 app_strict,
                 "POST",
-                "/api/v1/workspace/wandabet/players/import",
+                "/api/v1/workspace/plateforme-bet-2/players/import",
                 {"csv_content": csv_text},
                 extra_headers={"authorization": f"Bearer {wanda_token}"},
             )
         )
         self.assertEqual(st_ok, 200)
-        self.assertEqual(imp_res["tenant_slug"], "wandabet")
+        self.assertEqual(imp_res["tenant_slug"], "plateforme-bet-2")
         self.assertEqual(imp_res["rows_imported"], 172)
 
         uploaded = Path(imp_res["dataset_path"])
@@ -328,14 +345,14 @@ class Day4JobsAndMLTestCase(unittest.TestCase):
                 }
             ]
 
-        adapter = LegalSportsFeedAdapter(tenant_slug="primebet", api_key="demo-key", fetcher=_fake_odds_api)
+        adapter = LegalSportsFeedAdapter(tenant_slug="plateforme-bet-1", api_key="demo-key", fetcher=_fake_odds_api)
         batch = adapter.collect_live_fast()
         self.assertEqual(len(batch.matches), 1)
         self.assertEqual(batch.matches[0].odd_1, 2.40)
 
         st_docs, openapi = asyncio.run(_asgi_request(self.app, "GET", "/openapi.json"))
         self.assertEqual(st_docs, 200)
-        self.assertIn("/api/v1/workspace/{slug}/players/import", openapi["paths"])
+        self.assertIn("/api/v1/auth/logout", openapi["paths"])
 
         with get_connection(self.db_path) as conn:
             conn.execute(
@@ -344,20 +361,20 @@ class Day4JobsAndMLTestCase(unittest.TestCase):
             conn.commit()
         self.assertEqual(recover_interrupted_jobs(self.db_path), 1)
 
-        admin_token = self._login("primebet", "admin@flexbet-group.local", "AdminPass#2026")
+        admin_token = self._login("plateforme-bet-1", "admin@bet-group.local", "AdminPass#2026")
         st_adm, ctx = asyncio.run(
             _asgi_request(
                 self.app,
                 "GET",
-                "/api/v1/workspace/primebet/context",
+                "/api/v1/workspace/plateforme-bet-1/context",
                 extra_headers={"authorization": f"Bearer {admin_token}"},
             )
         )
         self.assertEqual(st_adm, 200)
-        self.assertEqual(ctx["tenant"]["slug"], "primebet")
+        self.assertEqual(ctx["tenant"]["slug"], "plateforme-bet-1")
 
     def test_login_rate_limit_blocks_brute_force(self) -> None:
-        LOGIN_RATE_LIMITER.reset("127.0.0.1:bruteforce@primebet.co.zw")
+        LOGIN_RATE_LIMITER.reset("127.0.0.1:bruteforce@bet-platform-1.local")
         for _ in range(10):
             st, _ = asyncio.run(
                 _asgi_request(
@@ -365,8 +382,8 @@ class Day4JobsAndMLTestCase(unittest.TestCase):
                     "POST",
                     "/api/v1/auth/login",
                     {
-                        "tenant_slug": "primebet",
-                        "email": "bruteforce@primebet.co.zw",
+                        "tenant_slug": "plateforme-bet-1",
+                        "email": "bruteforce@bet-platform-1.local",
                         "password": "WrongPassword",
                     },
                 )
@@ -378,15 +395,15 @@ class Day4JobsAndMLTestCase(unittest.TestCase):
                 "POST",
                 "/api/v1/auth/login",
                 {
-                    "tenant_slug": "primebet",
-                    "email": "bruteforce@primebet.co.zw",
+                    "tenant_slug": "plateforme-bet-1",
+                    "email": "bruteforce@bet-platform-1.local",
                     "password": "WrongPassword",
                 },
             )
         )
         self.assertEqual(st_blocked, 429)
         self.assertIn("tentatives", body_blocked["detail"])
-        LOGIN_RATE_LIMITER.reset("127.0.0.1:bruteforce@primebet.co.zw")
+        LOGIN_RATE_LIMITER.reset("127.0.0.1:bruteforce@bet-platform-1.local")
 
 
 if __name__ == "__main__":
