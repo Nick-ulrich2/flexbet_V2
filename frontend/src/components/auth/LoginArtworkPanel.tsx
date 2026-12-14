@@ -8,7 +8,7 @@ export function LoginArtworkPanel() {
   return (
     <section
       aria-label="Présentation FlexBet Retention AI"
-      className="relative flex min-h-[260px] lg:min-h-full w-full flex-col justify-between overflow-hidden rounded-[24px] lg:rounded-[28px] bg-[#0B0A0E] p-7 sm:p-10 lg:p-12 text-[#FCFBFA] shadow-[0_24px_70px_-24px_rgba(18,18,21,0.45)]"
+      className="relative hidden lg:flex lg:min-h-full w-full flex-col justify-between overflow-hidden rounded-[28px] bg-[#0B0A0E] p-10 xl:p-12 text-[#FCFBFA] shadow-[0_24px_70px_-24px_rgba(18,18,21,0.45)]"
     >
       {/* Dégradés fluides et rubans vectoriels aux couleurs FlexBet (#B10036) */}
       <div className="pointer-events-none absolute inset-0 overflow-hidden">
