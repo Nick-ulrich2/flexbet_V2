@@ -1,4 +1,12 @@
-import type { LoginResponse, Tenant, WorkspaceContext } from "./types";
+import type {
+  ChurnSummary,
+  ChurnTargetsResponse,
+  ChurnTrainResponse,
+  LoginResponse,
+  PlayersImportResponse,
+  Tenant,
+  WorkspaceContext,
+} from "./types";
 
 export const API_BASE_URL =
   process.env.NEXT_PUBLIC_API_URL?.replace(/\/+$/, "") || "http://127.0.0.1:8000";
@@ -113,6 +121,90 @@ export async function fetchWorkspaceContext(
       headers: {
         Authorization: `Bearer ${token}`,
       },
+    }
+  );
+}
+
+export async function fetchChurnSummary(
+  slug: string,
+  token: string
+): Promise<ChurnSummary> {
+  return apiRequest<ChurnSummary>(
+    `/api/v1/workspace/${encodeURIComponent(slug)}/churn/summary`,
+    {
+      method: "GET",
+      headers: {
+        Authorization: `Bearer ${token}`,
+      },
+    }
+  );
+}
+
+export async function fetchChurnTargets(
+  slug: string,
+  token: string,
+  options: {
+    excludeRg?: boolean;
+    riskLevel?: string;
+    persona?: string;
+    limit?: number;
+    offset?: number;
+  } = {}
+): Promise<ChurnTargetsResponse> {
+  const params = new URLSearchParams();
+  if (options.excludeRg !== undefined) {
+    params.set("exclude_rg", String(options.excludeRg));
+  }
+  if (options.riskLevel) {
+    params.set("risk_level", options.riskLevel);
+  }
+  if (options.persona) {
+    params.set("persona", options.persona);
+  }
+  params.set("limit", String(options.limit ?? 50));
+  if (options.offset) {
+    params.set("offset", String(options.offset));
+  }
+
+  return apiRequest<ChurnTargetsResponse>(
+    `/api/v1/workspace/${encodeURIComponent(slug)}/churn/targets?${params.toString()}`,
+    {
+      method: "GET",
+      headers: {
+        Authorization: `Bearer ${token}`,
+      },
+    }
+  );
+}
+
+export async function trainChurnModel(
+  slug: string,
+  token: string
+): Promise<ChurnTrainResponse> {
+  return apiRequest<ChurnTrainResponse>(
+    `/api/v1/workspace/${encodeURIComponent(slug)}/churn/train`,
+    {
+      method: "POST",
+      headers: {
+        Authorization: `Bearer ${token}`,
+      },
+    }
+  );
+}
+
+export async function importPlayersCsv(
+  slug: string,
+  token: string,
+  csvContent: string
+): Promise<PlayersImportResponse> {
+  return apiRequest<PlayersImportResponse>(
+    `/api/v1/workspace/${encodeURIComponent(slug)}/players/import`,
+    {
+      method: "POST",
+      headers: {
+        Authorization: `Bearer ${token}`,
+      },
+      body: JSON.stringify({ csv_content: csvContent }),
     }
   );
 }
