@@ -23,7 +23,7 @@ export default function EmailsPlaceholderPage() {
 
   if (!session) {
     return (
-      <main className="flex min-h-screen items-center justify-center bg-[#090B10] text-sm text-[#8B93A7]">
+      <main className="flex min-h-screen items-center justify-center bg-[#FCFBFA] text-sm text-[#6B7280]">
         Chargement...
       </main>
     );
@@ -31,12 +31,12 @@ export default function EmailsPlaceholderPage() {
 
   return (
     <AppShell tenant={session.tenant} user={session.user} token={session.token}>
-      <div className="rounded-2xl border border-white/[0.08] bg-[#11141C] p-8">
-        <Mail className="h-6 w-6 text-[#FB7185]" />
-        <h1 className="mt-3 text-xl font-semibold text-white">
+      <div className="rounded-2xl border border-[#E5E7EB] bg-white p-8 shadow-[0_1px_3px_rgba(18,18,21,0.04)]">
+        <Mail className="h-6 w-6 text-[#B10036]" />
+        <h1 className="mt-3 font-serif text-2xl font-semibold text-[#121215]">
           Rapports e-mail automatiques
         </h1>
-        <p className="mt-2 max-w-xl text-sm text-[#8B93A7]">
+        <p className="mt-2 max-w-xl text-sm text-[#6B7280]">
           Cette page permettra de choisir la fréquence d&apos;envoi (chaque jour,
           chaque semaine ou chaque mois) et les adresses qui reçoivent le PDF et
           l&apos;Excel.

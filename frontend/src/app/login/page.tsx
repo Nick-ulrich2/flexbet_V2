@@ -124,6 +124,33 @@ export default function LoginPage() {
     [tenants, selectedSlug]
   );
 
+  function handleComboboxKeyDown(event: React.KeyboardEvent<HTMLButtonElement>) {
+    if (event.key === "ArrowDown" || event.key === "ArrowUp") {
+      event.preventDefault();
+      if (!platformOpen) {
+        setPlatformOpen(true);
+        if (tenants.length === 0 && !tenantsLoading) {
+          void retryLoadTenants();
+        }
+        return;
+      }
+      if (tenants.length === 0) return;
+      const currentIdx = tenants.findIndex((t) => t.slug === selectedSlug);
+      const step = event.key === "ArrowDown" ? 1 : -1;
+      const nextIdx =
+        currentIdx === -1
+          ? 0
+          : (currentIdx + step + tenants.length) % tenants.length;
+      setSelectedSlug(tenants[nextIdx].slug);
+      setSubmitError(null);
+    } else if (event.key === "Enter" || event.key === " ") {
+      if (platformOpen && selectedSlug) {
+        event.preventDefault();
+        setPlatformOpen(false);
+      }
+    }
+  }
+
   async function handleSubmit(event: React.FormEvent<HTMLFormElement>) {
     event.preventDefault();
     setSubmitError(null);
@@ -199,7 +226,7 @@ export default function LoginPage() {
         >
           <div className="flex flex-1 w-full max-w-[400px] flex-col items-center justify-center">
             {/* Logo maison mère FlexBet */}
-            <div className="mb-5 flex items-center justify-center">
+            <div className="mb-30 flex items-center justify-center">
               <Image
                 src="/brands/flexbet.png"
                 alt="FlexBet Betting Solutions"
@@ -211,7 +238,7 @@ export default function LoginPage() {
             </div>
 
             {/* Titre et sous-titre resserrés */}
-            <div className="mb-6 w-full text-center">
+            <div className="mb-12 w-full text-center">
               <h1 className="font-serif text-[2.2rem] sm:text-[2.45rem] font-semibold leading-tight tracking-[-0.02em] text-[#121215]">
                 Connexion
               </h1>
@@ -259,7 +286,14 @@ export default function LoginPage() {
                   aria-haspopup="listbox"
                   aria-controls="platform-listbox"
                   disabled={submitting}
-                  onClick={() => setPlatformOpen((prev) => !prev)}
+                  onKeyDown={handleComboboxKeyDown}
+                  onClick={() => {
+                    const nextOpen = !platformOpen;
+                    setPlatformOpen(nextOpen);
+                    if (nextOpen && tenants.length === 0 && !tenantsLoading) {
+                      void retryLoadTenants();
+                    }
+                  }}
                   className={`flex w-full cursor-pointer items-center justify-between gap-3 rounded-xl border bg-white px-4 py-3 text-left text-sm shadow-[0_1px_2px_rgba(18,18,21,0.04)] transition-colors focus:outline-none focus:ring-3 focus:ring-[#B10036]/12 disabled:cursor-not-allowed disabled:opacity-60 ${
                     platformOpen
                       ? "border-[#B10036]"
@@ -303,18 +337,35 @@ export default function LoginPage() {
                     className="absolute left-0 right-0 z-30 mt-1.5 max-h-60 overflow-auto rounded-xl border border-[#E5E7EB] bg-white py-1.5 shadow-[0_14px_34px_-12px_rgba(18,18,21,0.22)]"
                   >
                     {tenants.length === 0 ? (
-                      <li className="px-4 py-2.5 text-xs text-[#6B7280]">
-                        {tenantsLoading
-                          ? "Chargement des plateformes..."
-                          : "Aucune plateforme disponible"}
+                      <li
+                        role="presentation"
+                        className="flex items-center justify-between gap-2 px-4 py-2.5 text-xs text-[#6B7280]"
+                      >
+                        <span>
+                          {tenantsLoading
+                            ? "Chargement des plateformes..."
+                            : "Aucune plateforme disponible"}
+                        </span>
+                        {!tenantsLoading && (
+                          <button
+                            type="button"
+                            onClick={() => void retryLoadTenants()}
+                            className="inline-flex cursor-pointer items-center gap-1 rounded-md border border-[#D1D5DB] bg-white px-2 py-1 text-[11px] font-medium text-[#121215] hover:bg-[#F9FAFB]"
+                          >
+                            <RefreshCw className="h-3 w-3" />
+                            Recharger la liste
+                          </button>
+                        )}
                       </li>
                     ) : (
                       tenants.map((tenant) => {
                         const isSelected = tenant.slug === selectedSlug;
                         return (
-                          <li key={tenant.id} role="option" aria-selected={isSelected}>
+                          <li key={tenant.id} role="presentation">
                             <button
                               type="button"
+                              role="option"
+                              aria-selected={isSelected}
                               onClick={() => {
                                 setSelectedSlug(tenant.slug);
                                 setPlatformOpen(false);
@@ -382,7 +433,7 @@ export default function LoginPage() {
                   <button
                     type="button"
                     onClick={() => setShowForgotHelp((prev) => !prev)}
-                    className="text-xs font-medium text-[#B10036] hover:underline focus:outline-none"
+                    className="text-[10px] font-medium text-[#B10036] underline focus:outline-none"
                   >
                     Mot de passe oublié ?
                   </button>
@@ -458,7 +509,7 @@ export default function LoginPage() {
               )}
 
               {/* Bouton principal cramoisi FlexBet */}
-              <div className="pt-2">
+              <div className="pt-12">
                 <button
                   type="submit"
                   disabled={submitting}

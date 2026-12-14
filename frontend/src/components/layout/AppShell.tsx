@@ -37,8 +37,8 @@ const NAV_ITEMS = [
 ];
 
 /**
- * Cadre sombre partagé (sidebar gauche + barre haute de recherche + profil marque),
- * inspiré de l'interface sombre CryptoSphere adaptée à l'univers FlexBet.
+ * Cadre Option A : sidebar sombre (rappel du visuel gauche /login)
+ * et zone de travail claire éditoriale (#FCFBFA + Playfair Display + #B10036).
  */
 export function AppShell({
   tenant,
@@ -73,13 +73,13 @@ export function AppShell({
   }
 
   const sidebarContent = (
-    <div className="flex h-full flex-col justify-between bg-[#0D1017] px-4 py-6 text-[#E5E7EB]">
+    <div className="flex h-full flex-col justify-between bg-[#0B0A0E] px-4 py-6 text-[#E5E7EB]">
       <div>
-        {/* Logo maison mère FlexBet sur pastille claire lisible + badge marque active */}
+        {/* Logo maison mère FlexBet sur carte claire + badge marque active */}
         <div className="px-2">
           <Link
             href="/dashboard"
-            className="inline-flex items-center rounded-xl bg-white px-3 py-2 shadow-sm"
+            className="inline-flex items-center rounded-xl bg-[#FCFBFA] px-3 py-2 shadow-sm"
           >
             <Image
               src="/brands/flexbet.png"
@@ -91,7 +91,7 @@ export function AppShell({
             />
           </Link>
 
-          <div className="mt-4 flex items-center gap-2 rounded-xl border border-white/[0.08] bg-white/[0.03] px-3 py-2 text-xs text-[#D1D5DB]">
+          <div className="mt-4 flex items-center gap-2 rounded-xl border border-white/[0.08] bg-white/[0.04] px-3 py-2 text-xs text-[#D1D5DB]">
             <span
               className="h-2.5 w-2.5 shrink-0 rounded-full"
               style={{ backgroundColor: tenant.primary_color || "#B10036" }}
@@ -114,8 +114,8 @@ export function AppShell({
                 onClick={() => setMobileOpen(false)}
                 className={`group relative flex items-center gap-3 rounded-xl px-3.5 py-2.5 text-sm transition-colors ${
                   active
-                    ? "bg-white/[0.07] font-semibold text-white"
-                    : "font-medium text-[#8B93A7] hover:bg-white/[0.04] hover:text-white"
+                    ? "bg-white/[0.08] font-semibold text-white"
+                    : "font-medium text-[#9CA3AF] hover:bg-white/[0.04] hover:text-white"
                 }`}
               >
                 {active && (
@@ -139,16 +139,16 @@ export function AppShell({
       </div>
 
       {/* Profil utilisateur & Déconnexion */}
-      <div className="space-y-3 border-t border-white/[0.07] pt-4">
+      <div className="space-y-3 border-t border-white/[0.08] pt-4">
         <div className="flex items-center gap-3 rounded-xl px-2 py-1.5">
-          <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-[#B10036]/20 text-xs font-semibold text-[#FDA4AF] ring-1 ring-[#B10036]/40">
+          <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-[#B10036]/25 text-xs font-semibold text-[#FDA4AF] ring-1 ring-[#B10036]/45">
             {initials || "FB"}
           </div>
           <div className="min-w-0 flex-1">
             <p className="truncate text-xs font-semibold text-white">
               {user.full_name}
             </p>
-            <p className="truncate text-[11px] text-[#8B93A7]">{user.email}</p>
+            <p className="truncate text-[11px] text-[#9CA3AF]">{user.email}</p>
           </div>
         </div>
 
@@ -156,7 +156,7 @@ export function AppShell({
           type="button"
           onClick={() => void handleLogout()}
           disabled={loggingOut}
-          className="flex w-full cursor-pointer items-center gap-2.5 rounded-xl border border-white/[0.08] bg-white/[0.03] px-3.5 py-2.5 text-xs font-medium text-[#D1D5DB] transition-colors hover:border-[#B10036]/50 hover:bg-[#B10036]/15 hover:text-white disabled:opacity-60"
+          className="flex w-full cursor-pointer items-center gap-2.5 rounded-xl border border-white/[0.1] bg-white/[0.04] px-3.5 py-2.5 text-xs font-medium text-[#E5E7EB] transition-colors hover:border-[#B10036]/60 hover:bg-[#B10036]/20 hover:text-white disabled:opacity-60"
         >
           <LogOut className="h-4 w-4 shrink-0" />
           <span>{loggingOut ? "Déconnexion..." : "Déconnexion"}</span>
@@ -166,9 +166,9 @@ export function AppShell({
   );
 
   return (
-    <div className="min-h-screen bg-[#090B10] text-[#F4F5F7] flex">
-      {/* Sidebar desktop fixe */}
-      <aside className="hidden lg:block lg:w-64 lg:shrink-0 border-r border-white/[0.06]">
+    <div className="flex min-h-screen bg-[#FCFBFA] text-[#121215]">
+      {/* Sidebar sombre fixe sur desktop */}
+      <aside className="hidden lg:block lg:w-64 lg:shrink-0 border-r border-[#1F2430]">
         <div className="sticky top-0 h-screen">{sidebarContent}</div>
       </aside>
 
@@ -176,7 +176,7 @@ export function AppShell({
       {mobileOpen && (
         <div className="fixed inset-0 z-50 flex lg:hidden">
           <div
-            className="fixed inset-0 bg-black/70 backdrop-blur-xs"
+            className="fixed inset-0 bg-[#121215]/60 backdrop-blur-xs"
             onClick={() => setMobileOpen(false)}
           />
           <div className="relative z-10 w-72 max-w-[85vw] border-r border-white/[0.08]">
@@ -193,16 +193,15 @@ export function AppShell({
         </div>
       )}
 
-      {/* Colonne principale */}
+      {/* Colonne principale claire éditoriale */}
       <div className="flex min-w-0 flex-1 flex-col">
-        {/* Barre du haut façon CryptoSphere */}
-        <header className="sticky top-0 z-20 flex h-16 items-center justify-between gap-4 border-b border-white/[0.06] bg-[#090B10]/90 px-4 backdrop-blur-md sm:px-8">
+        <header className="sticky top-0 z-20 flex h-16 items-center justify-between gap-4 border-b border-[#E5E7EB] bg-white/90 px-4 backdrop-blur-md sm:px-8">
           <div className="flex flex-1 items-center gap-3">
             <button
               type="button"
               onClick={() => setMobileOpen(true)}
               aria-label="Ouvrir le menu"
-              className="inline-flex h-9 w-9 items-center justify-center rounded-xl border border-white/[0.08] bg-[#121620] text-[#D1D5DB] lg:hidden"
+              className="inline-flex h-9 w-9 items-center justify-center rounded-xl border border-[#D1D5DB] bg-white text-[#121215] hover:bg-[#F9FAFB] lg:hidden"
             >
               <Menu className="h-4 w-4" />
             </button>
@@ -219,26 +218,28 @@ export function AppShell({
                   onChange={(e) => onSearchChange(e.target.value)}
                   placeholder={searchPlaceholder}
                   aria-label={searchPlaceholder}
-                  className="w-full rounded-xl border border-white/[0.08] bg-[#121620] py-2 pl-10 pr-4 text-xs sm:text-sm text-white placeholder:text-[#6B7280] focus:border-[#B10036] focus:outline-none"
+                  className="w-full rounded-xl border border-[#D1D5DB] bg-[#F9FAFB] py-2 pl-10 pr-4 text-xs sm:text-sm text-[#121215] placeholder:text-[#9CA3AF] focus:border-[#B10036] focus:bg-white focus:outline-none focus:ring-2 focus:ring-[#B10036]/12"
                 />
               </div>
             ) : (
-              <div className="text-xs font-medium text-[#8B93A7]">
+              <div className="text-xs font-medium text-[#6B7280]">
                 Espace de travail ·{" "}
-                <span className="text-white">{tenant.name}</span>
+                <span className="font-semibold text-[#121215]">
+                  {tenant.name}
+                </span>
               </div>
             )}
           </div>
 
           <div className="flex items-center gap-3">
-            <span className="hidden sm:inline-flex items-center gap-2 rounded-full border border-white/[0.08] bg-[#121620] px-3 py-1 text-xs font-medium text-[#D1D5DB]">
+            <span className="hidden sm:inline-flex items-center gap-2 rounded-full border border-[#E5E7EB] bg-[#F9FAFB] px-3 py-1 text-xs font-medium text-[#374151]">
               <span
                 className="h-2 w-2 rounded-full"
                 style={{ backgroundColor: tenant.primary_color || "#B10036" }}
               />
               {tenant.name}
             </span>
-            <div className="flex h-9 w-9 items-center justify-center rounded-full bg-[#121620] text-xs font-semibold text-white ring-1 ring-white/[0.12]">
+            <div className="flex h-9 w-9 items-center justify-center rounded-full bg-[#121215] text-xs font-semibold text-white">
               {initials || "FB"}
             </div>
           </div>

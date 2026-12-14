@@ -23,7 +23,7 @@ export default function CampaignsPlaceholderPage() {
 
   if (!session) {
     return (
-      <main className="flex min-h-screen items-center justify-center bg-[#090B10] text-sm text-[#8B93A7]">
+      <main className="flex min-h-screen items-center justify-center bg-[#FCFBFA] text-sm text-[#6B7280]">
         Chargement...
       </main>
     );
@@ -31,12 +31,12 @@ export default function CampaignsPlaceholderPage() {
 
   return (
     <AppShell tenant={session.tenant} user={session.user} token={session.token}>
-      <div className="rounded-2xl border border-white/[0.08] bg-[#11141C] p-8">
-        <Sparkles className="h-6 w-6 text-[#FB7185]" />
-        <h1 className="mt-3 text-xl font-semibold text-white">
+      <div className="rounded-2xl border border-[#E5E7EB] bg-white p-8 shadow-[0_1px_3px_rgba(18,18,21,0.04)]">
+        <Sparkles className="h-6 w-6 text-[#B10036]" />
+        <h1 className="mt-3 font-serif text-2xl font-semibold text-[#121215]">
           Campagnes &amp; SMS IA
         </h1>
-        <p className="mt-2 max-w-xl text-sm text-[#8B93A7]">
+        <p className="mt-2 max-w-xl text-sm text-[#6B7280]">
           Cette page générera automatiquement votre plan de campagne, votre SMS
           modifiable et vos fichiers PDF / Excel prêts pour l&apos;équipe
           marketing.
