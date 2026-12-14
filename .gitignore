@@ -16,3 +16,6 @@ models/*.pkl
 .DS_Store
 node_modules/
 dist/
+frontend/.next/
+frontend/.env.local
+frontend/out/
