@@ -159,21 +159,21 @@ export default function LoginPage() {
           aria-label="Connexion à l'espace marque"
           className="flex flex-col items-center justify-between px-4 py-6 sm:px-10 sm:py-10"
         >
-          {/* Logo maison mère FlexBet fixe, agrandi et renforcé */}
+          {/* Logo maison mère FlexBet fixe, bien grand et lisible */}
           <div className="flex items-center justify-center pt-1">
             <Image
               src="/brands/flexbet.png"
               alt="FlexBet Betting Solutions"
-              width={280}
-              height={64}
+              width={440}
+              height={110}
               priority
-              className="h-12 sm:h-14 w-auto object-contain contrast-[1.1] drop-shadow-[0_0_0.45px_rgba(18,18,21,0.55)]"
+              className="h-16 sm:h-20 lg:h-24 w-auto max-w-[360px] object-contain contrast-[1.12] drop-shadow-[0_0_0.5px_rgba(18,18,21,0.6)]"
             />
           </div>
 
           {/* Formulaire principal */}
-          <div className="my-8 w-full max-w-[390px]">
-            <div className="mb-8 text-center">
+          <div className="my-5 w-full max-w-[390px]">
+            <div className="mb-6 text-center">
               <h1 className="font-serif text-[2.15rem] sm:text-[2.5rem] font-semibold tracking-[-0.02em] text-[#121215]">
                 Connexion
               </h1>
