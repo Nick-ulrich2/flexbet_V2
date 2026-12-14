@@ -79,12 +79,12 @@ export function LoginArtworkPanel() {
 
       {/* Titre éditorial en bas */}
       <div className="relative z-10 mt-10 lg:mt-auto space-y-4">
-        <h2 className="font-serif text-[2.15rem] sm:text-[2.85rem] xl:text-[3.35rem] font-medium leading-[1.04] tracking-[-0.02em] text-white">
+        <h2 className="font-serif text-[2.15rem] sm:text-[2.85rem] xl:text-[3.35rem] font-medium leading-[1.06] tracking-[-0.02em] text-white">
           Anticipez
           <br />
-          le Décrochage
+          le décrochage
           <br />
-          Avant l&apos;Heure.
+          avant l&apos;heure.
         </h2>
 
         <p className="max-w-md text-xs sm:text-sm leading-relaxed text-white/75">

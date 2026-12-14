@@ -2,8 +2,17 @@
 
 import Image from "next/image";
 import { useRouter } from "next/navigation";
-import { useCallback, useEffect, useMemo, useState } from "react";
-import { AlertCircle, ChevronDown, Eye, EyeOff, Loader2, RefreshCw } from "lucide-react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import {
+  AlertCircle,
+  Check,
+  ChevronDown,
+  Eye,
+  EyeOff,
+  HelpCircle,
+  Loader2,
+  RefreshCw,
+} from "lucide-react";
 
 import { LoginArtworkPanel } from "@/components/auth/LoginArtworkPanel";
 import { ApiError, fetchTenants, loginWithBrand } from "@/lib/api";
@@ -18,20 +27,43 @@ export default function LoginPage() {
   const [tenantsError, setTenantsError] = useState<string | null>(null);
 
   const [selectedSlug, setSelectedSlug] = useState<string>("");
+  const [platformOpen, setPlatformOpen] = useState<boolean>(false);
   const [email, setEmail] = useState<string>("");
   const [password, setPassword] = useState<string>("");
   const [showPassword, setShowPassword] = useState<boolean>(false);
+  const [showForgotHelp, setShowForgotHelp] = useState<boolean>(false);
 
   const [submitting, setSubmitting] = useState<boolean>(false);
   const [submitError, setSubmitError] = useState<string | null>(null);
+  const dropdownRef = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    function handleOutside(event: MouseEvent) {
+      if (
+        dropdownRef.current &&
+        !dropdownRef.current.contains(event.target as Node)
+      ) {
+        setPlatformOpen(false);
+      }
+    }
+    function handleEscape(event: KeyboardEvent) {
+      if (event.key === "Escape") {
+        setPlatformOpen(false);
+      }
+    }
+    document.addEventListener("mousedown", handleOutside);
+    document.addEventListener("keydown", handleEscape);
+    return () => {
+      document.removeEventListener("mousedown", handleOutside);
+      document.removeEventListener("keydown", handleEscape);
+    };
+  }, []);
 
   const applyLoadedTenants = useCallback((list: Tenant[]) => {
     setTenants(list);
-    if (list.length > 0) {
-      setSelectedSlug((prev) =>
-        prev && list.some((t) => t.slug === prev) ? prev : list[0].slug
-      );
-    }
+    setSelectedSlug((prev) =>
+      prev && list.some((t) => t.slug === prev) ? prev : ""
+    );
   }, []);
 
   const retryLoadTenants = useCallback(async () => {
@@ -92,16 +124,22 @@ export default function LoginPage() {
     [tenants, selectedSlug]
   );
 
-  const emailPlaceholder = selectedTenant?.domain
-    ? `manager@${selectedTenant.domain}`
-    : "manager@bet-platform-1.local";
-
   async function handleSubmit(event: React.FormEvent<HTMLFormElement>) {
     event.preventDefault();
     setSubmitError(null);
 
+    if (tenantsLoading) {
+      setSubmitError("Chargement des plateformes en cours, veuillez patienter.");
+      return;
+    }
+    if (tenants.length === 0) {
+      setSubmitError(
+        "Aucune plateforme chargée. Vérifiez que le serveur API est démarré puis cliquez sur Réessayer."
+      );
+      return;
+    }
     if (!selectedSlug) {
-      setSubmitError("Veuillez d'abord sélectionner votre plateforme.");
+      setSubmitError("Veuillez d'abord choisir votre plateforme dans la liste.");
       return;
     }
     if (!email.trim() || !password) {
@@ -151,33 +189,33 @@ export default function LoginPage() {
   return (
     <main className="min-h-screen bg-[#FCFBFA] p-3 sm:p-5 lg:p-6">
       <div className="mx-auto grid min-h-[calc(100vh-1.5rem)] sm:min-h-[calc(100vh-2.5rem)] lg:min-h-[calc(100vh-3rem)] max-w-[1440px] grid-cols-1 gap-4 lg:grid-cols-2 lg:gap-6">
-        {/* Moitié gauche : Panneau visuel éditorial FlexBet */}
+        {/* Moitié gauche : Panneau visuel éditorial FlexBet (masqué sur mobile) */}
         <LoginArtworkPanel />
 
-        {/* Moitié droite : Formulaire minimaliste centré */}
+        {/* Moitié droite : Formulaire centré verticalement */}
         <section
           aria-label="Connexion à l'espace marque"
-          className="flex flex-col items-center justify-between px-4 py-6 sm:px-10 sm:py-10"
+          className="flex flex-col items-center justify-between px-4 py-6 sm:px-10 sm:py-8"
         >
-          {/* Logo maison mère FlexBet fixe, bien grand et lisible */}
-          <div className="flex items-center justify-center pt-1">
-            <Image
-              src="/brands/flexbet.png"
-              alt="FlexBet Betting Solutions"
-              width={440}
-              height={110}
-              priority
-              className="h-16 sm:h-20 lg:h-24 w-auto max-w-[360px] object-contain contrast-[1.12] drop-shadow-[0_0_0.5px_rgba(18,18,21,0.6)]"
-            />
-          </div>
+          <div className="flex flex-1 w-full max-w-[400px] flex-col items-center justify-center">
+            {/* Logo maison mère FlexBet */}
+            <div className="mb-5 flex items-center justify-center">
+              <Image
+                src="/brands/flexbet.png"
+                alt="FlexBet Betting Solutions"
+                width={440}
+                height={110}
+                priority
+                className="h-16 sm:h-20 lg:h-24 w-auto max-w-[340px] object-contain contrast-[1.12] drop-shadow-[0_0_0.5px_rgba(18,18,21,0.6)]"
+              />
+            </div>
 
-          {/* Formulaire principal */}
-          <div className="my-5 w-full max-w-[390px]">
-            <div className="mb-6 text-center">
-              <h1 className="font-serif text-[2.15rem] sm:text-[2.5rem] font-semibold tracking-[-0.02em] text-[#121215]">
+            {/* Titre et sous-titre resserrés */}
+            <div className="mb-6 w-full text-center">
+              <h1 className="font-serif text-[2.2rem] sm:text-[2.45rem] font-semibold leading-tight tracking-[-0.02em] text-[#121215]">
                 Connexion
               </h1>
-              <p className="mt-2 text-xs sm:text-[13px] text-[#6B7280]">
+              <p className="mt-1 text-xs sm:text-[13px] text-[#6B7280]">
                 Choisissez votre plateforme puis entrez vos identifiants.
               </p>
             </div>
@@ -185,7 +223,7 @@ export default function LoginPage() {
             {tenantsError && (
               <div
                 role="alert"
-                className="mb-5 flex items-start justify-between gap-3 rounded-xl border border-[#B10036]/25 bg-[#B10036]/5 p-3.5 text-xs text-[#881337]"
+                className="mb-4 flex w-full items-start justify-between gap-3 rounded-xl border border-[#B10036]/25 bg-[#B10036]/5 p-3.5 text-xs text-[#881337]"
               >
                 <div className="flex items-start gap-2.5">
                   <AlertCircle className="mt-0.5 h-4 w-4 shrink-0 text-[#B10036]" />
@@ -194,7 +232,7 @@ export default function LoginPage() {
                 <button
                   type="button"
                   onClick={() => void retryLoadTenants()}
-                  className="inline-flex shrink-0 items-center gap-1 rounded-lg bg-white px-2.5 py-1 font-medium text-[#121215] border border-[#E5E7EB] hover:bg-[#F9FAFB]"
+                  className="inline-flex shrink-0 items-center gap-1 rounded-lg border border-[#D1D5DB] bg-white px-2.5 py-1 font-medium text-[#121215] hover:bg-[#F9FAFB]"
                 >
                   <RefreshCw className="h-3 w-3" />
                   Réessayer
@@ -202,46 +240,111 @@ export default function LoginPage() {
               </div>
             )}
 
-            <form onSubmit={handleSubmit} className="space-y-4" noValidate>
-              {/* 1. Sélecteur de Plateforme EN PREMIER */}
-              <div>
+            <form onSubmit={handleSubmit} className="w-full space-y-4" noValidate>
+              {/* 1. Sélecteur de Plateforme custom EN PREMIER (zéro double flèche) */}
+              <div ref={dropdownRef} className="relative">
                 <label
                   htmlFor="platform-select"
-                  className="mb-1.5 block text-xs font-medium text-[#1F2937]"
+                  className="mb-1.5 block text-xs font-semibold text-[#1F2937]"
                 >
                   Plateforme
                 </label>
 
-                {tenantsLoading ? (
-                  <div className="h-[46px] w-full animate-pulse rounded-xl bg-[#F3F4F6]" />
-                ) : (
-                  <div className="relative">
-                    <select
-                      id="platform-select"
-                      name="tenant_slug"
-                      value={selectedSlug}
-                      onChange={(e) => {
-                        setSelectedSlug(e.target.value);
-                        setSubmitError(null);
-                      }}
-                      disabled={tenants.length === 0 || submitting}
-                      className="clean-select w-full rounded-xl border border-[#E5E7EB] bg-[#F3F4F6] py-3 pl-4 pr-10 text-sm font-medium text-[#121215] transition-colors focus:border-[#B10036] focus:bg-white focus:outline-none focus:ring-3 focus:ring-[#B10036]/10 disabled:cursor-not-allowed disabled:opacity-60"
-                    >
-                      {tenants.length === 0 ? (
-                        <option value="">Aucune plateforme disponible</option>
-                      ) : (
-                        tenants.map((tenant) => (
-                          <option key={tenant.id} value={tenant.slug}>
-                            {tenant.name} ({tenant.currency} · {tenant.country_code})
-                          </option>
-                        ))
-                      )}
-                    </select>
-                    <ChevronDown
-                      aria-hidden="true"
-                      className="pointer-events-none absolute right-3.5 top-1/2 h-4 w-4 -translate-y-1/2 text-[#6B7280]"
-                    />
-                  </div>
+                <input type="hidden" name="tenant_slug" value={selectedSlug} />
+                <button
+                  type="button"
+                  id="platform-select"
+                  role="combobox"
+                  aria-expanded={platformOpen}
+                  aria-haspopup="listbox"
+                  aria-controls="platform-listbox"
+                  disabled={submitting}
+                  onClick={() => setPlatformOpen((prev) => !prev)}
+                  className={`flex w-full cursor-pointer items-center justify-between gap-3 rounded-xl border bg-white px-4 py-3 text-left text-sm shadow-[0_1px_2px_rgba(18,18,21,0.04)] transition-colors focus:outline-none focus:ring-3 focus:ring-[#B10036]/12 disabled:cursor-not-allowed disabled:opacity-60 ${
+                    platformOpen
+                      ? "border-[#B10036]"
+                      : "border-[#D1D5DB] hover:border-[#9CA3AF]"
+                  }`}
+                >
+                  {selectedTenant ? (
+                    <span className="flex items-center gap-2.5 truncate font-medium text-[#121215]">
+                      <span
+                        className="h-2.5 w-2.5 shrink-0 rounded-full"
+                        style={{ backgroundColor: selectedTenant.primary_color }}
+                      />
+                      <span className="truncate">
+                        {selectedTenant.name} ({selectedTenant.currency} ·{" "}
+                        {selectedTenant.country_code})
+                      </span>
+                    </span>
+                  ) : (
+                    <span className="truncate font-normal text-[#6B7280]">
+                      {tenantsLoading
+                        ? "Chargement des plateformes..."
+                        : tenants.length === 0
+                          ? "Aucune plateforme chargée..."
+                          : "Choisissez votre plateforme..."}
+                    </span>
+                  )}
+
+                  <ChevronDown
+                    aria-hidden="true"
+                    className={`h-4 w-4 shrink-0 text-[#121215] transition-transform duration-150 ${
+                      platformOpen ? "rotate-180" : ""
+                    }`}
+                  />
+                </button>
+
+                {platformOpen && (
+                  <ul
+                    id="platform-listbox"
+                    role="listbox"
+                    aria-label="Liste des plateformes"
+                    className="absolute left-0 right-0 z-30 mt-1.5 max-h-60 overflow-auto rounded-xl border border-[#E5E7EB] bg-white py-1.5 shadow-[0_14px_34px_-12px_rgba(18,18,21,0.22)]"
+                  >
+                    {tenants.length === 0 ? (
+                      <li className="px-4 py-2.5 text-xs text-[#6B7280]">
+                        {tenantsLoading
+                          ? "Chargement des plateformes..."
+                          : "Aucune plateforme disponible"}
+                      </li>
+                    ) : (
+                      tenants.map((tenant) => {
+                        const isSelected = tenant.slug === selectedSlug;
+                        return (
+                          <li key={tenant.id} role="option" aria-selected={isSelected}>
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setSelectedSlug(tenant.slug);
+                                setPlatformOpen(false);
+                                setSubmitError(null);
+                              }}
+                              className={`flex w-full cursor-pointer items-center justify-between gap-3 px-4 py-2.5 text-left text-sm transition-colors ${
+                                isSelected
+                                  ? "bg-[#B10036]/8 font-semibold text-[#121215]"
+                                  : "text-[#1F2937] hover:bg-[#F9FAFB]"
+                              }`}
+                            >
+                              <span className="flex items-center gap-2.5 truncate">
+                                <span
+                                  className="h-2.5 w-2.5 shrink-0 rounded-full"
+                                  style={{ backgroundColor: tenant.primary_color }}
+                                />
+                                <span className="truncate">
+                                  {tenant.name} ({tenant.currency} ·{" "}
+                                  {tenant.country_code})
+                                </span>
+                              </span>
+                              {isSelected && (
+                                <Check className="h-4 w-4 shrink-0 text-[#B10036]" />
+                              )}
+                            </button>
+                          </li>
+                        );
+                      })
+                    )}
+                  </ul>
                 )}
               </div>
 
@@ -249,7 +352,7 @@ export default function LoginPage() {
               <div>
                 <label
                   htmlFor="login-email"
-                  className="mb-1.5 block text-xs font-medium text-[#1F2937]"
+                  className="mb-1.5 block text-xs font-semibold text-[#1F2937]"
                 >
                   Adresse e-mail
                 </label>
@@ -261,20 +364,30 @@ export default function LoginPage() {
                   required
                   value={email}
                   onChange={(e) => setEmail(e.target.value)}
-                  placeholder={emailPlaceholder}
+                  placeholder="prenom.nom@flexbet.com"
                   disabled={submitting}
-                  className="w-full rounded-xl border border-[#E5E7EB] bg-[#F3F4F6] px-4 py-3 text-sm text-[#121215] placeholder:text-[#9CA3AF] transition-colors focus:border-[#B10036] focus:bg-white focus:outline-none focus:ring-3 focus:ring-[#B10036]/10 disabled:opacity-60"
+                  className="w-full rounded-xl border border-[#D1D5DB] bg-white px-4 py-3 text-sm text-[#121215] shadow-[0_1px_2px_rgba(18,18,21,0.04)] placeholder:text-[#9CA3AF] transition-colors hover:border-[#9CA3AF] focus:border-[#B10036] focus:outline-none focus:ring-3 focus:ring-[#B10036]/12 disabled:opacity-60"
                 />
               </div>
 
-              {/* 3. Mot de passe avec bascule visibilité */}
+              {/* 3. Mot de passe avec bascule visibilité + lien Mot de passe oublié */}
               <div>
-                <label
-                  htmlFor="login-password"
-                  className="mb-1.5 block text-xs font-medium text-[#1F2937]"
-                >
-                  Mot de passe
-                </label>
+                <div className="mb-1.5 flex items-center justify-between gap-2">
+                  <label
+                    htmlFor="login-password"
+                    className="text-xs font-semibold text-[#1F2937]"
+                  >
+                    Mot de passe
+                  </label>
+                  <button
+                    type="button"
+                    onClick={() => setShowForgotHelp((prev) => !prev)}
+                    className="text-xs font-medium text-[#B10036] hover:underline focus:outline-none"
+                  >
+                    Mot de passe oublié ?
+                  </button>
+                </div>
+
                 <div className="relative">
                   <input
                     id="login-password"
@@ -286,7 +399,7 @@ export default function LoginPage() {
                     onChange={(e) => setPassword(e.target.value)}
                     placeholder="Entrez votre mot de passe"
                     disabled={submitting}
-                    className="w-full rounded-xl border border-[#E5E7EB] bg-[#F3F4F6] py-3 pl-4 pr-11 text-sm text-[#121215] placeholder:text-[#9CA3AF] transition-colors focus:border-[#B10036] focus:bg-white focus:outline-none focus:ring-3 focus:ring-[#B10036]/10 disabled:opacity-60"
+                    className="w-full rounded-xl border border-[#D1D5DB] bg-white py-3 pl-4 pr-11 text-sm text-[#121215] shadow-[0_1px_2px_rgba(18,18,21,0.04)] placeholder:text-[#9CA3AF] transition-colors hover:border-[#9CA3AF] focus:border-[#B10036] focus:outline-none focus:ring-3 focus:ring-[#B10036]/12 disabled:opacity-60"
                   />
                   <button
                     type="button"
@@ -296,7 +409,7 @@ export default function LoginPage() {
                         ? "Masquer le mot de passe"
                         : "Afficher le mot de passe"
                     }
-                    className="absolute right-3 top-1/2 -translate-y-1/2 rounded-lg p-1.5 text-[#6B7280] hover:bg-black/5 hover:text-[#121215]"
+                    className="absolute right-3 top-1/2 -translate-y-1/2 rounded-lg p-1.5 text-[#4B5563] hover:bg-[#F3F4F6] hover:text-[#121215]"
                   >
                     {showPassword ? (
                       <EyeOff className="h-4 w-4" />
@@ -305,6 +418,32 @@ export default function LoginPage() {
                     )}
                   </button>
                 </div>
+
+                {showForgotHelp && (
+                  <div
+                    role="note"
+                    className="mt-2.5 flex items-start justify-between gap-2.5 rounded-xl border border-[#E5E7EB] bg-[#F9FAFB] p-3 text-xs text-[#374151]"
+                  >
+                    <div className="flex items-start gap-2">
+                      <HelpCircle className="mt-0.5 h-3.5 w-3.5 shrink-0 text-[#B10036]" />
+                      <span>
+                        Pour réinitialiser votre accès, contactez votre
+                        administrateur FlexBet ou écrivez à{" "}
+                        <span className="font-medium text-[#121215]">
+                          support@flexbet.com
+                        </span>{" "}
+                        en précisant votre plateforme.
+                      </span>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => setShowForgotHelp(false)}
+                      className="shrink-0 text-[11px] font-medium text-[#6B7280] hover:text-[#121215]"
+                    >
+                      Fermer
+                    </button>
+                  </div>
+                )}
               </div>
 
               {/* Erreur API / validation */}
@@ -318,23 +457,25 @@ export default function LoginPage() {
                 </div>
               )}
 
-              {/* Bouton principal */}
+              {/* Bouton principal cramoisi FlexBet */}
               <div className="pt-2">
                 <button
                   type="submit"
-                  disabled={submitting || tenantsLoading || tenants.length === 0}
-                  className="flex w-full items-center justify-center gap-2 rounded-xl bg-[#121215] px-4 py-3.5 text-sm font-medium text-[#FCFBFA] shadow-sm transition-colors duration-200 hover:bg-[#B10036] focus:outline-none focus:ring-3 focus:ring-[#B10036]/25 disabled:cursor-not-allowed disabled:opacity-60"
+                  disabled={submitting}
+                  className="flex w-full cursor-pointer items-center justify-center gap-2 rounded-xl bg-[#B10036] px-4 py-3.5 text-sm font-semibold text-white shadow-[0_8px_20px_-8px_rgba(177,0,54,0.65)] transition-colors duration-200 hover:bg-[#8E002B] focus:outline-none focus:ring-3 focus:ring-[#B10036]/30 disabled:cursor-not-allowed disabled:opacity-65"
                 >
                   {submitting && <Loader2 className="h-4 w-4 animate-spin" />}
-                  <span>{submitting ? "Connexion en cours..." : "Se connecter"}</span>
+                  <span>
+                    {submitting ? "Connexion en cours..." : "Se connecter"}
+                  </span>
                 </button>
               </div>
             </form>
           </div>
 
-          {/* Pied de page sobre */}
-          <p className="text-center text-[11px] text-[#9CA3AF]">
-            Accès réservé aux équipes Marketing &amp; Direction · Isolation multi-marques active
+          {/* Pied de page sans orphelin sur desktop ni mobile */}
+          <p className="mt-6 text-center text-[10px] sm:text-[11px] text-[#6B7280] whitespace-nowrap">
+            Accès réservé Marketing &amp; Direction · Isolation multi-marques active
           </p>
         </section>
       </div>

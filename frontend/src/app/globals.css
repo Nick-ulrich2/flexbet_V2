@@ -38,14 +38,3 @@ body {
   color: var(--foreground);
   font-family: var(--font-sans);
 }
-
-select.clean-select {
-  -webkit-appearance: none;
-  -moz-appearance: none;
-  appearance: none;
-  background-image: none;
-}
-
-select.clean-select::-ms-expand {
-  display: none;
-}
