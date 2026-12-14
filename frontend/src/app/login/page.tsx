@@ -7,7 +7,7 @@ import { AlertCircle, ChevronDown, Eye, EyeOff, Loader2, RefreshCw } from "lucid
 
 import { LoginArtworkPanel } from "@/components/auth/LoginArtworkPanel";
 import { ApiError, fetchTenants, loginWithBrand } from "@/lib/api";
-import { getBrandLogoPath, readSession, saveSession } from "@/lib/session";
+import { readSession, saveSession } from "@/lib/session";
 import type { Tenant } from "@/lib/types";
 
 export default function LoginPage() {
@@ -92,7 +92,6 @@ export default function LoginPage() {
     [tenants, selectedSlug]
   );
 
-  const brandLogo = getBrandLogoPath(selectedTenant?.slug);
   const emailPlaceholder = selectedTenant?.domain
     ? `manager@${selectedTenant.domain}`
     : "manager@bet-platform-1.local";
@@ -152,37 +151,24 @@ export default function LoginPage() {
   return (
     <main className="min-h-screen bg-[#FCFBFA] p-3 sm:p-5 lg:p-6">
       <div className="mx-auto grid min-h-[calc(100vh-1.5rem)] sm:min-h-[calc(100vh-2.5rem)] lg:min-h-[calc(100vh-3rem)] max-w-[1440px] grid-cols-1 gap-4 lg:grid-cols-2 lg:gap-6">
-        {/* Moitié gauche : Panneau visuel éditorial */}
-        <LoginArtworkPanel selectedTenant={selectedTenant} />
+        {/* Moitié gauche : Panneau visuel éditorial FlexBet */}
+        <LoginArtworkPanel />
 
         {/* Moitié droite : Formulaire minimaliste centré */}
         <section
           aria-label="Connexion à l'espace marque"
           className="flex flex-col items-center justify-between px-4 py-6 sm:px-10 sm:py-10"
         >
-          {/* Logo marque en haut */}
-          <div className="flex flex-col items-center gap-2.5">
-            <div className="relative h-9 w-44 flex items-center justify-center">
-              <Image
-                src={brandLogo}
-                alt={selectedTenant?.name || "FlexBet Retention AI"}
-                width={176}
-                height={36}
-                priority
-                className="h-9 w-auto object-contain"
-              />
-            </div>
-            {selectedTenant && (
-              <div className="inline-flex items-center gap-2 rounded-full border border-[#E5E7EB] bg-white px-3 py-1 text-[11px] font-medium text-[#4B5563] shadow-2xs">
-                <span
-                  className="h-2 w-2 rounded-full"
-                  style={{ backgroundColor: selectedTenant.primary_color }}
-                />
-                <span>
-                  {selectedTenant.name} · {selectedTenant.currency}
-                </span>
-              </div>
-            )}
+          {/* Logo maison mère FlexBet fixe, agrandi et renforcé */}
+          <div className="flex items-center justify-center pt-1">
+            <Image
+              src="/brands/flexbet.png"
+              alt="FlexBet Betting Solutions"
+              width={280}
+              height={64}
+              priority
+              className="h-12 sm:h-14 w-auto object-contain contrast-[1.1] drop-shadow-[0_0_0.45px_rgba(18,18,21,0.55)]"
+            />
           </div>
 
           {/* Formulaire principal */}
