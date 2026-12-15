@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 import tempfile
 import unittest
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 from app.collector.adapters.legal_sports_adapter import LegalSportsFeedAdapter
@@ -20,6 +21,40 @@ from tests.test_day1_foundation import _asgi_request
 
 
 def _fake_legal_sports_fetcher(url: str, params: dict):
+    if url.endswith("/scores"):
+        if "soccer_epl" in url:
+            live_kickoff = (datetime.now(timezone.utc) - timedelta(minutes=34)).isoformat()
+            return [
+                {
+                    "id": "epl_match_1",
+                    "sport_key": "soccer_epl",
+                    "sport_title": "Premier League",
+                    "home_team": "Arsenal",
+                    "away_team": "Chelsea",
+                    "commence_time": live_kickoff,
+                    "completed": False,
+                    "scores": [
+                        {"name": "Arsenal", "score": "2"},
+                        {"name": "Chelsea", "score": "1"},
+                    ],
+                    "last_update": datetime.now(timezone.utc).isoformat(),
+                },
+                {
+                    "id": "epl_finished_1",
+                    "sport_key": "soccer_epl",
+                    "sport_title": "Premier League",
+                    "home_team": "Everton",
+                    "away_team": "Fulham",
+                    "commence_time": (datetime.now(timezone.utc) - timedelta(hours=3)).isoformat(),
+                    "completed": True,
+                    "scores": [
+                        {"name": "Everton", "score": "0"},
+                        {"name": "Fulham", "score": "2"},
+                    ],
+                    "last_update": datetime.now(timezone.utc).isoformat(),
+                },
+            ]
+        return []
     if url.endswith("/sports"):
         return [
             {
@@ -290,6 +325,137 @@ class TestDay3Collector(unittest.TestCase):
             by_key = {s["key"]: s for s in cat_data["sports"]}
             self.assertEqual(by_key["soccer_epl"]["loaded_matches"], 1)
             self.assertEqual(by_key["basketball_nba"]["loaded_matches"], 1)
+
+    def test_live_scores_merge_and_elapsed_time(self) -> None:
+        live_kickoff = (datetime.now(timezone.utc) - timedelta(minutes=34)).isoformat()
+
+        def _score_merge_fetcher(url: str, params: dict):
+            if url.endswith("/scores"):
+                return _fake_legal_sports_fetcher(url, params)
+            if "soccer_epl" in url:
+                return [
+                    {
+                        "id": "epl_match_1",
+                        "sport_key": "soccer_epl",
+                        "sport_title": "Premier League",
+                        "home_team": "Arsenal",
+                        "away_team": "Chelsea",
+                        "commence_time": live_kickoff,
+                        "bookmakers": [
+                            {
+                                "title": "Pinnacle",
+                                "markets": [
+                                    {
+                                        "key": "h2h",
+                                        "outcomes": [
+                                            {"name": "Arsenal", "price": 1.85},
+                                            {"name": "Draw", "price": 3.6},
+                                            {"name": "Chelsea", "price": 4.2},
+                                        ],
+                                    }
+                                ],
+                            }
+                        ],
+                    }
+                ]
+            if "upcoming" in url:
+                return [
+                    {
+                        "id": "epl_match_1",
+                        "sport_key": "soccer_epl",
+                        "sport_title": "Premier League",
+                        "home_team": "Arsenal",
+                        "away_team": "Chelsea",
+                        "commence_time": live_kickoff,
+                        "bookmakers": [
+                            {
+                                "title": "Pinnacle",
+                                "markets": [
+                                    {
+                                        "key": "h2h",
+                                        "outcomes": [
+                                            {"name": "Arsenal", "price": 1.85},
+                                            {"name": "Draw", "price": 3.6},
+                                            {"name": "Chelsea", "price": 4.2},
+                                        ],
+                                    }
+                                ],
+                            }
+                        ],
+                    }
+                ]
+            return []
+
+        with tempfile.TemporaryDirectory() as tmpdir:
+            db_url = f"sqlite:///{(Path(tmpdir) / 'day3_scores.db').as_posix()}"
+            db_path = init_database(db_url)
+            seed_default_users(db_path)
+
+            adapter = LegalSportsFeedAdapter(
+                tenant_slug="plateforme-bet-1",
+                api_key="test-key",
+                fetcher=_score_merge_fetcher,
+            )
+            asgi_app = create_app(database_url=db_url, scraper_override=adapter, enable_scheduler=False)
+            _, login_pb = asyncio.run(
+                _asgi_request(
+                    asgi_app,
+                    "POST",
+                    "/api/v1/auth/login",
+                    body_dict={
+                        "tenant_slug": "plateforme-bet-1",
+                        "email": "manager@bet-platform-1.local",
+                        "password": "BetPlat1#2026",
+                    },
+                )
+            )
+            headers_pb = {"Authorization": f"Bearer {login_pb['access_token']}"}
+
+            # 1. Collecte initiale des cotes EPL (Pinnacle) sans scores
+            st_full, _ = asyncio.run(
+                _asgi_request(
+                    asgi_app,
+                    "POST",
+                    "/api/v1/workspace/plateforme-bet-1/scrape?mode=full",
+                    extra_headers=headers_pb,
+                )
+            )
+            self.assertEqual(st_full, 200)
+
+            # 2. Collecte fast (upcoming + /scores) -> doit fusionner le score et préserver best_bookmaker
+            st_fast, _ = asyncio.run(
+                _asgi_request(
+                    asgi_app,
+                    "POST",
+                    "/api/v1/workspace/plateforme-bet-1/scrape?mode=fast",
+                    extra_headers=headers_pb,
+                )
+            )
+            self.assertEqual(st_fast, 200)
+
+            st_mkt, mkt_data = asyncio.run(
+                _asgi_request(
+                    asgi_app,
+                    "GET",
+                    "/api/v1/workspace/plateforme-bet-1/market?limit=50",
+                    extra_headers=headers_pb,
+                )
+            )
+            self.assertEqual(st_mkt, 200)
+            by_id = {m["external_match_id"]: m for m in mkt_data["matches"]}
+            ars = by_id["epl_match_1"]
+            self.assertEqual(ars["match_status"], "live")
+            self.assertEqual(ars["live_score"]["home"], "2")
+            self.assertEqual(ars["live_score"]["away"], "1")
+            self.assertFalse(ars["live_score"]["completed"])
+            self.assertGreaterEqual(ars["elapsed_minutes_est"], 33)
+            self.assertEqual(ars["pre_match_stats"].get("best_bookmaker"), "Pinnacle")
+
+            fin = by_id["epl_finished_1"]
+            self.assertEqual(fin["match_status"], "finished")
+            self.assertIsNone(fin["elapsed_minutes_est"])
+            self.assertEqual(fin["live_score"]["away"], "2")
+            self.assertTrue(fin["live_score"]["completed"])
 
 
 if __name__ == "__main__":

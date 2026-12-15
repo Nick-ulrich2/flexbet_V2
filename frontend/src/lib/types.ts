@@ -116,6 +116,13 @@ export interface ChurnTrainResponse {
   trained_at_utc: string;
 }
 
+export interface MatchLiveScore {
+  home: string | null;
+  away: string | null;
+  completed: boolean;
+  last_update: string | null;
+}
+
 export interface MarketMatch {
   external_match_id: string;
   competition: string;
@@ -129,6 +136,8 @@ export interface MarketMatch {
     X: number | null;
     "2": number | null;
   };
+  live_score?: MatchLiveScore | null;
+  elapsed_minutes_est?: number | null;
   pre_match_stats: Record<string, unknown>;
 }
 

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import inspect
 import json
 import uuid
 from datetime import datetime, timedelta, timezone
@@ -29,6 +30,21 @@ def save_scrape_batch(db_target: str | Path, tenant_id: str, batch: ScrapeBatch)
 
     with get_connection(db_target) as conn:
         for m in batch.matches:
+            existing_row = conn.execute(
+                "SELECT pre_match_stats_json FROM matches WHERE tenant_id = ? AND external_match_id = ?",
+                (tenant_id, m.external_match_id),
+            ).fetchone()
+            merged_stats: dict[str, Any] = {}
+            if existing_row is not None and existing_row["pre_match_stats_json"]:
+                try:
+                    parsed_existing = json.loads(existing_row["pre_match_stats_json"])
+                    if isinstance(parsed_existing, dict):
+                        merged_stats.update(parsed_existing)
+                except (TypeError, ValueError):
+                    pass
+            if m.pre_match_stats:
+                merged_stats.update(m.pre_match_stats)
+
             match_uuid = f"m_{uuid.uuid4().hex[:12]}"
             conn.execute(
                 """
@@ -56,7 +72,7 @@ def save_scrape_batch(db_target: str | Path, tenant_id: str, batch: ScrapeBatch)
                     m.kickoff_at_utc,
                     m.match_status,
                     m.match_url,
-                    json.dumps(m.pre_match_stats),
+                    json.dumps(merged_stats),
                     now_utc,
                 ),
             )
@@ -199,7 +215,12 @@ def run_tenant_scrape(
     if clean_sport_key and hasattr(active_scraper, "collect_sport"):
         batch = active_scraper.collect_sport(clean_sport_key)
     elif clean_mode == "fast" and hasattr(active_scraper, "collect_live_fast"):
-        batch = active_scraper.collect_live_fast()
+        sig = inspect.signature(active_scraper.collect_live_fast)
+        if "extra_live_sport_keys" in sig.parameters:
+            extra_keys = _find_live_sport_keys_for_tenant(db_target, tenant["id"])
+            batch = active_scraper.collect_live_fast(extra_live_sport_keys=extra_keys)
+        else:
+            batch = active_scraper.collect_live_fast()
     elif clean_mode == "all" and hasattr(active_scraper, "collect_every_active_sport"):
         batch = active_scraper.collect_every_active_sport()
     else:
@@ -281,8 +302,55 @@ def get_tenant_active_sports_catalog(
     }
 
 
-def _resolve_live_status(stored_status: str, kickoff_iso: str | None, now_utc: datetime) -> str:
-    """Calcule le statut réel en fonction de l'heure actuelle (en direct / à venir / terminé)."""
+def _find_live_sport_keys_for_tenant(db_target: str | Path, tenant_id: str) -> list[str]:
+    """Identifie en base les sport_key des matchs actuellement en cours ou imminents."""
+    now_utc = datetime.now(timezone.utc)
+    window_start = now_utc - timedelta(hours=4)
+    window_end = now_utc + timedelta(minutes=15)
+    found: list[str] = []
+    seen: set[str] = set()
+    with get_connection(db_target) as conn:
+        rows = conn.execute(
+            """
+            SELECT kickoff_at_utc, match_status, pre_match_stats_json
+            FROM matches
+            WHERE tenant_id = ? AND match_status != 'finished'
+            """,
+            (tenant_id,),
+        ).fetchall()
+    for row in rows:
+        kickoff = row["kickoff_at_utc"]
+        is_candidate = row["match_status"] == "live"
+        if not is_candidate and kickoff:
+            try:
+                dt = datetime.fromisoformat(str(kickoff).replace("Z", "+00:00"))
+                is_candidate = window_start <= dt <= window_end
+            except ValueError:
+                pass
+        if not is_candidate:
+            continue
+        try:
+            stats = json.loads(row["pre_match_stats_json"] or "{}")
+            sk = str(stats.get("sport_key") or "").strip()
+            if sk and sk != "upcoming" and sk not in seen:
+                seen.add(sk)
+                found.append(sk)
+        except (TypeError, ValueError):
+            pass
+    return found
+
+
+def _resolve_live_status(
+    stored_status: str,
+    kickoff_iso: str | None,
+    now_utc: datetime,
+    live_score: dict[str, Any] | None = None,
+) -> str:
+    """Calcule le statut réel en fonction du score API et de l'heure actuelle."""
+    if isinstance(live_score, dict) and live_score.get("completed") is True:
+        return "finished"
+    if stored_status == "finished":
+        return "finished"
     if not kickoff_iso:
         return stored_status
     try:
@@ -294,6 +362,23 @@ def _resolve_live_status(stored_status: str, kickoff_iso: str | None, now_utc: d
     if now_utc - dt <= timedelta(hours=4):
         return "live"
     return "finished"
+
+
+def _estimate_elapsed_minutes(
+    eff_status: str,
+    kickoff_iso: str | None,
+    now_utc: datetime,
+) -> int | None:
+    """Estime les minutes écoulées depuis le coup d'envoi pour les matchs en direct."""
+    if eff_status != "live" or not kickoff_iso:
+        return None
+    try:
+        dt = datetime.fromisoformat(kickoff_iso.replace("Z", "+00:00"))
+    except ValueError:
+        return None
+    if dt > now_utc:
+        return None
+    return max(1, int((now_utc - dt).total_seconds() // 60))
 
 
 def get_tenant_market_snapshot(
@@ -349,7 +434,30 @@ def get_tenant_market_snapshot(
 
     matches_out = []
     for r in match_rows:
-        eff_status = _resolve_live_status(r["match_status"], r["kickoff_at_utc"], now_utc)
+        try:
+            stats = json.loads(r["pre_match_stats_json"] or "{}")
+            if not isinstance(stats, dict):
+                stats = {}
+        except (TypeError, ValueError):
+            stats = {}
+
+        raw_score = stats.get("live_score")
+        live_score = None
+        if isinstance(raw_score, dict):
+            live_score = {
+                "home": raw_score.get("home"),
+                "away": raw_score.get("away"),
+                "completed": bool(raw_score.get("completed", False)),
+                "last_update": raw_score.get("last_update"),
+            }
+
+        eff_status = _resolve_live_status(
+            r["match_status"],
+            r["kickoff_at_utc"],
+            now_utc,
+            live_score=live_score,
+        )
+        elapsed_min = _estimate_elapsed_minutes(eff_status, r["kickoff_at_utc"], now_utc)
         matches_out.append(
             {
                 "external_match_id": r["external_match_id"],
@@ -360,7 +468,9 @@ def get_tenant_market_snapshot(
                 "match_status": eff_status,
                 "match_url": r["match_url"],
                 "odds": {"1": r["odd_1"], "X": r["odd_x"], "2": r["odd_2"]},
-                "pre_match_stats": json.loads(r["pre_match_stats_json"] or "{}"),
+                "live_score": live_score,
+                "elapsed_minutes_est": elapsed_min,
+                "pre_match_stats": stats,
             }
         )
     status_order = {"live": 0, "upcoming": 1, "finished": 2}

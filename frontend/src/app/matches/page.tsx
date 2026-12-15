@@ -47,6 +47,27 @@ function formatOdd(val: number | null): string {
   return Number(val).toFixed(2);
 }
 
+function formatScoreTime(iso: string | null): string | null {
+  if (!iso) return null;
+  const parsed = new Date(iso);
+  if (Number.isNaN(parsed.getTime())) return null;
+  return parsed.toLocaleTimeString("fr-FR", {
+    hour: "2-digit",
+    minute: "2-digit",
+  });
+}
+
+function getLiveElapsedMinutes(m: MarketMatch, nowMs: number | null): number | null {
+  if (m.match_status !== "live") return null;
+  if (nowMs !== null && m.kickoff_at_utc) {
+    const kickoffMs = Date.parse(m.kickoff_at_utc);
+    if (!Number.isNaN(kickoffMs) && kickoffMs <= nowMs) {
+      return Math.max(1, Math.floor((nowMs - kickoffMs) / 60000));
+    }
+  }
+  return typeof m.elapsed_minutes_est === "number" ? m.elapsed_minutes_est : null;
+}
+
 function inferMatchGroup(m: MarketMatch): string {
   const raw = m.pre_match_stats?.sport_group;
   if (typeof raw === "string" && raw.trim()) return raw.trim();
@@ -78,6 +99,7 @@ export default function MatchesPage() {
   const [statusFilter, setStatusFilter] = useState<StatusFilter>("all");
   const [teamQuery, setTeamQuery] = useState<string>("");
   const [visibleLimit, setVisibleLimit] = useState<number>(PAGE_SIZE);
+  const [nowMs, setNowMs] = useState<number | null>(null);
 
   const [feedback, setFeedback] = useState<{
     type: "success" | "error";
@@ -157,8 +179,12 @@ export default function MatchesPage() {
     }
 
     void init(stored);
+    const timer = window.setInterval(() => {
+      setNowMs(Date.now());
+    }, 30000);
     return () => {
       cancelled = true;
+      window.clearInterval(timer);
     };
   }, [router]);
 
@@ -369,6 +395,7 @@ export default function MatchesPage() {
             type="button"
             disabled={syncingMode !== null}
             onClick={() => void handleSync("fast")}
+            title="Actualise les matchs en direct et leurs scores (The Odds API)"
             className="inline-flex cursor-pointer items-center gap-2 rounded-xl border border-[#D1D5DB] bg-white px-3.5 py-2.5 text-xs sm:text-sm font-semibold text-[#121215] transition-colors hover:bg-[#F9FAFB] disabled:opacity-60"
           >
             {syncingMode === "fast" ? (
@@ -376,7 +403,7 @@ export default function MatchesPage() {
             ) : (
               <Radio className="h-4 w-4 text-[#B10036]" />
             )}
-            <span>Actualiser le direct</span>
+            <span>Actualiser le direct &amp; scores</span>
           </button>
 
           <button
@@ -611,6 +638,14 @@ export default function MatchesPage() {
                       typeof match.pre_match_stats?.bookmakers_count === "number"
                         ? match.pre_match_stats.bookmakers_count
                         : null;
+                    const elapsedMin = getLiveElapsedMinutes(match, nowMs);
+                    const hasScore =
+                      match.live_score &&
+                      match.live_score.home !== null &&
+                      match.live_score.away !== null;
+                    const scoreUpdatedAt = match.live_score?.last_update
+                      ? formatScoreTime(match.live_score.last_update)
+                      : null;
 
                     return (
                       <tr
@@ -620,10 +655,20 @@ export default function MatchesPage() {
                         <td className="py-3.5 pr-4 whitespace-nowrap text-xs">
                           <div className="flex flex-col items-start gap-1">
                             {match.match_status === "live" ? (
-                              <span className="inline-flex items-center gap-1.5 rounded-full bg-[#B10036] px-2.5 py-0.5 text-[10px] font-bold uppercase tracking-wider text-white">
-                                <span className="h-1.5 w-1.5 animate-pulse rounded-full bg-white" />
-                                En direct
-                              </span>
+                              <div className="flex flex-wrap items-center gap-1.5">
+                                <span className="inline-flex items-center gap-1.5 rounded-full bg-[#B10036] px-2.5 py-0.5 text-[10px] font-bold uppercase tracking-wider text-white">
+                                  <span className="h-1.5 w-1.5 animate-pulse rounded-full bg-white" />
+                                  En direct
+                                </span>
+                                {elapsedMin !== null && (
+                                  <span
+                                    title="Temps estimé écoulé depuis le coup d'envoi (The Odds API ne fournit pas le chrono officiel)"
+                                    className="inline-flex rounded-full border border-[#B10036]/25 bg-[#B10036]/10 px-2 py-0.5 text-[10px] font-bold text-[#B10036]"
+                                  >
+                                    ~{elapsedMin} min
+                                  </span>
+                                )}
+                              </div>
                             ) : match.match_status === "finished" ? (
                               <span className="inline-flex rounded-full bg-[#F3F4F6] px-2 py-0.5 text-[10px] font-semibold text-[#6B7280]">
                                 Terminé
@@ -647,15 +692,27 @@ export default function MatchesPage() {
                         </td>
 
                         <td className="py-3.5 px-3">
-                          <div className="font-semibold text-[#121215]">
-                            {matchLabel}
+                          <div className="flex flex-wrap items-center gap-2 font-semibold text-[#121215]">
+                            <span>{matchLabel}</span>
+                            {hasScore && (
+                              <span
+                                className={`inline-flex items-center rounded-lg px-2 py-0.5 text-xs font-bold tabular-nums ${
+                                  match.match_status === "live"
+                                    ? "bg-[#B10036] text-white"
+                                    : "border border-[#E5E7EB] bg-[#F3F4F6] text-[#121215]"
+                                }`}
+                              >
+                                {match.live_score?.home} - {match.live_score?.away}
+                              </span>
+                            )}
                           </div>
-                          {(bestBk || bkCount !== null) && (
+                          {(bestBk || bkCount !== null || scoreUpdatedAt) && (
                             <div className="mt-0.5 text-[11px] text-[#6B7280]">
                               {bestBk ? `Bookmaker : ${bestBk}` : "Cotes officielles"}
                               {bkCount !== null && bkCount > 0
                                 ? ` · ${bkCount} bookmaker${bkCount > 1 ? "s" : ""}`
                                 : ""}
+                              {scoreUpdatedAt ? ` · Score maj ${scoreUpdatedAt}` : ""}
                             </div>
                           )}
                         </td>

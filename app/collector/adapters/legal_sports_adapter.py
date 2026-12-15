@@ -67,6 +67,33 @@ def infer_sport_group(sport_key: str, raw_group: str | None = None) -> str:
     return "Autres sports"
 
 
+def _extract_scores_for_teams(
+    scores_list: Any,
+    home_team: str,
+    away_team: str,
+) -> tuple[str | None, str | None]:
+    """Extrait le score domicile / extérieur depuis le tableau scores de The Odds API."""
+    if not isinstance(scores_list, list):
+        return None, None
+    home_score: str | None = None
+    away_score: str | None = None
+    home_low = home_team.strip().lower()
+    away_low = away_team.strip().lower()
+    for item in scores_list:
+        if not isinstance(item, dict):
+            continue
+        name = str(item.get("name") or "").strip()
+        raw_score = item.get("score")
+        if raw_score is None or str(raw_score).strip() == "":
+            continue
+        score_str = str(raw_score).strip()
+        if name == home_team or name.lower() == home_low:
+            home_score = score_str
+        elif name == away_team or name.lower() == away_low:
+            away_score = score_str
+    return home_score, away_score
+
+
 def _extract_bookmakers_details(
     bookmakers: list[dict[str, Any]],
     home_team: str,
@@ -324,6 +351,105 @@ class LegalSportsFeedAdapter(BasePlatformScraper):
             )
         return records
 
+    def fetch_sport_scores(
+        self,
+        sport_key: str,
+        errors: list[str],
+        days_from: int | None = None,
+        session: requests.Session | None = None,
+    ) -> list[MatchRecord]:
+        """Récupère les scores en direct et le statut terminé sur /v4/sports/{sport}/scores."""
+        clean_key = (sport_key or "").strip()
+        if not clean_key or clean_key == "upcoming":
+            return []
+
+        url = f"{THE_ODDS_API_BASE}/sports/{clean_key}/scores"
+        params: dict[str, Any] = {"apiKey": self.api_key}
+        if days_from is not None:
+            params["daysFrom"] = int(days_from)
+
+        try:
+            if self._fetcher is not None:
+                payload = self._fetcher(url, params)
+            else:
+                active_sess = session or self._session
+                assert active_sess is not None
+                resp = active_sess.get(url, params=params, timeout=self.timeout_s)
+                self._update_quota_from_headers(resp.headers)
+                resp.raise_for_status()
+                payload = resp.json()
+        except (requests.RequestException, TimeoutError, ValueError) as exc:
+            logger.warning("Scores sportifs (%s) indisponibles : %s", clean_key, exc)
+            errors.append(f"legal_scores({clean_key}): {exc}")
+            return []
+
+        if not isinstance(payload, list):
+            return []
+
+        now_utc = datetime.now(timezone.utc)
+        records: list[MatchRecord] = []
+        for ev in payload:
+            if not isinstance(ev, dict):
+                continue
+            home = str(ev.get("home_team") or "").strip()
+            away = str(ev.get("away_team") or "").strip()
+            ext_id = str(ev.get("id") or f"{clean_key}_{home}_{away}").strip()
+            if not home or not away:
+                continue
+
+            completed = bool(ev.get("completed"))
+            scores_raw = ev.get("scores")
+            home_score, away_score = _extract_scores_for_teams(scores_raw, home, away)
+            commence_raw = ev.get("commence_time")
+            started = False
+            if isinstance(commence_raw, str):
+                try:
+                    dt = datetime.fromisoformat(commence_raw.replace("Z", "+00:00"))
+                    started = dt <= now_utc
+                except ValueError:
+                    pass
+
+            # Ne remonter que les matchs en direct, terminés ou déjà dotés d'un score
+            if not completed and not started and home_score is None and away_score is None:
+                continue
+
+            if completed:
+                status = "finished"
+            elif started or home_score is not None or away_score is not None:
+                status = "live"
+            else:
+                status = "upcoming"
+
+            ev_sport_key = str(ev.get("sport_key") or clean_key).strip()
+            comp = str(ev.get("sport_title") or ev_sport_key)
+            last_update = str(ev.get("last_update") or "").strip() or None
+            records.append(
+                MatchRecord(
+                    external_match_id=ext_id,
+                    competition=comp,
+                    home_team=home,
+                    away_team=away,
+                    kickoff_at_utc=str(commence_raw) if commence_raw else None,
+                    match_status=status,
+                    match_url=None,
+                    odd_1=None,
+                    odd_x=None,
+                    odd_2=None,
+                    pre_match_stats={
+                        "source": "the_odds_api_v4",
+                        "sport_key": ev_sport_key,
+                        "sport_group": infer_sport_group(ev_sport_key),
+                        "live_score": {
+                            "home": home_score,
+                            "away": away_score,
+                            "completed": completed,
+                            "last_update": last_update,
+                        },
+                    },
+                )
+            )
+        return records
+
     def _demo_fixtures(self) -> list[MatchRecord]:
         """Jeu d'affiches réalistes hors-ligne utilisé uniquement si ODDS_API_KEY est absente."""
         now = datetime.now(timezone.utc)
@@ -354,6 +480,12 @@ class LegalSportsFeedAdapter(BasePlatformScraper):
                     "source": "demo_seed_no_key",
                     "sport_key": "soccer_uefa_champs_league",
                     "sport_group": "Football",
+                    "live_score": {
+                        "home": "1",
+                        "away": "1",
+                        "completed": False,
+                        "last_update": now.isoformat(),
+                    },
                 },
             ),
             MatchRecord(
@@ -370,8 +502,22 @@ class LegalSportsFeedAdapter(BasePlatformScraper):
             ),
         ]
 
-    def collect_live_fast(self) -> ScrapeBatch:
-        """Voie rapide légale : affiches imminentes / live via API 'upcoming'."""
+    @staticmethod
+    def _merge_score_into_record(existing: MatchRecord, score_rec: MatchRecord) -> MatchRecord:
+        merged_stats = {**(existing.pre_match_stats or {}), **(score_rec.pre_match_stats or {})}
+        return existing.model_copy(
+            update={
+                "match_status": score_rec.match_status,
+                "pre_match_stats": merged_stats,
+            }
+        )
+
+    def collect_live_fast(
+        self,
+        extra_live_sport_keys: list[str] | None = None,
+        include_scores: bool = True,
+    ) -> ScrapeBatch:
+        """Voie rapide légale : affiches imminentes / live ('upcoming') + scores en direct."""
         errors: list[str] = []
         if not self.api_key and self._fetcher is None:
             msg = "ODDS_API_KEY non configurée : mode démo local utilisé sans appel réseau."
@@ -379,11 +525,39 @@ class LegalSportsFeedAdapter(BasePlatformScraper):
             matches = [m for m in self._demo_fixtures() if m.match_status == "live"] if self.allow_demo_fallback else []
             return ScrapeBatch(matches=matches, errors=errors)
 
-        matches = self._fetch_sport_odds("upcoming", errors)
-        return ScrapeBatch(matches=matches, errors=errors)
+        by_id: dict[str, MatchRecord] = {}
+        for m in self._fetch_sport_odds("upcoming", errors):
+            by_id[m.external_match_id] = m
 
-    def collect_sport(self, sport_key: str) -> ScrapeBatch:
-        """Collecte une compétition unique (ou 'upcoming') via The Odds API."""
+        if include_scores:
+            candidate_keys: list[str] = []
+            seen_keys: set[str] = set()
+            for m in by_id.values():
+                sk = str((m.pre_match_stats or {}).get("sport_key") or "").strip()
+                if sk and sk != "upcoming" and sk not in seen_keys and m.match_status == "live":
+                    seen_keys.add(sk)
+                    candidate_keys.append(sk)
+            for sk in extra_live_sport_keys or []:
+                clean_sk = str(sk or "").strip()
+                if clean_sk and clean_sk != "upcoming" and clean_sk not in seen_keys:
+                    seen_keys.add(clean_sk)
+                    candidate_keys.append(clean_sk)
+
+            # Plafonné à 8 ligues max par clic pour protéger le quota mensuel gratuit
+            for sk in candidate_keys[:8]:
+                for s_rec in self.fetch_sport_scores(sk, errors):
+                    if s_rec.external_match_id in by_id:
+                        by_id[s_rec.external_match_id] = self._merge_score_into_record(
+                            by_id[s_rec.external_match_id],
+                            s_rec,
+                        )
+                    else:
+                        by_id[s_rec.external_match_id] = s_rec
+
+        return ScrapeBatch(matches=list(by_id.values()), errors=errors)
+
+    def collect_sport(self, sport_key: str, include_scores: bool = True) -> ScrapeBatch:
+        """Collecte une compétition unique (cotes + score si un match est en direct)."""
         clean_key = (sport_key or "").strip()
         if not clean_key:
             return self.collect_live_fast()
@@ -398,8 +572,22 @@ class LegalSportsFeedAdapter(BasePlatformScraper):
             ] if self.allow_demo_fallback else []
             return ScrapeBatch(matches=matches, errors=errors)
 
-        matches = self._fetch_sport_odds(clean_key, errors)
-        return ScrapeBatch(matches=matches, errors=errors)
+        by_id: dict[str, MatchRecord] = {}
+        for m in self._fetch_sport_odds(clean_key, errors):
+            by_id[m.external_match_id] = m
+
+        has_live = any(m.match_status == "live" for m in by_id.values())
+        if include_scores and clean_key != "upcoming" and has_live:
+            for s_rec in self.fetch_sport_scores(clean_key, errors):
+                if s_rec.external_match_id in by_id:
+                    by_id[s_rec.external_match_id] = self._merge_score_into_record(
+                        by_id[s_rec.external_match_id],
+                        s_rec,
+                    )
+                else:
+                    by_id[s_rec.external_match_id] = s_rec
+
+        return ScrapeBatch(matches=list(by_id.values()), errors=errors)
 
     def collect_all(self) -> ScrapeBatch:
         """Voie complète légale : championnats majeurs (matchs + cotes 1X2 officielles)."""
