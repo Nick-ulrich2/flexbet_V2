@@ -146,9 +146,32 @@ export interface MarketSnapshotResponse {
   matches: MarketMatch[];
 }
 
+export interface OddsApiQuota {
+  remaining: number | null;
+  used: number | null;
+  last_cost: number | null;
+}
+
+export interface ActiveSportItem {
+  key: string;
+  group: string;
+  group_fr: string;
+  title: string;
+  description: string;
+  loaded_matches: number;
+}
+
+export interface ActiveSportsCatalogResponse {
+  tenant_slug: string;
+  total_active_sports: number;
+  sports: ActiveSportItem[];
+  quota?: OddsApiQuota | null;
+}
+
 export interface ScrapeResultResponse {
   tenant_slug: string;
   mode: string;
+  sport_key?: string | null;
   saved_at_utc: string;
   collected_counts: {
     matches: number;
@@ -161,6 +184,7 @@ export interface ScrapeResultResponse {
     promotions: number;
     casino_games: number;
   };
+  quota?: OddsApiQuota | null;
   errors: string[];
 }
 

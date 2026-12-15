@@ -109,8 +109,8 @@ def submit_scrape_job(
 ) -> dict[str, Any]:
     """Enregistre un job en base et lance la collecte sans bloquer la requête HTTP."""
     clean_mode = (mode or "full").strip().lower()
-    if clean_mode not in {"fast", "full"}:
-        raise CollectorError("Mode de collecte invalide (attendu : fast ou full).", status_code=400)
+    if clean_mode not in {"fast", "full", "all"}:
+        raise CollectorError("Mode de collecte invalide (attendu : fast, full ou all).", status_code=400)
 
     clean_slug = tenant_slug.strip().lower()
     with get_connection(db_target) as conn:

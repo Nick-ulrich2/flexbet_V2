@@ -20,6 +20,33 @@ from tests.test_day1_foundation import _asgi_request
 
 
 def _fake_legal_sports_fetcher(url: str, params: dict):
+    if url.endswith("/sports"):
+        return [
+            {
+                "key": "soccer_epl",
+                "group": "Soccer",
+                "title": "Premier League",
+                "description": "English Soccer",
+                "active": True,
+                "has_outrights": False,
+            },
+            {
+                "key": "basketball_nba",
+                "group": "Basketball",
+                "title": "NBA",
+                "description": "US Basketball",
+                "active": True,
+                "has_outrights": False,
+            },
+            {
+                "key": "soccer_world_cup_winner",
+                "group": "Soccer",
+                "title": "World Cup Winner",
+                "description": "Outright",
+                "active": True,
+                "has_outrights": True,
+            },
+        ]
     assert params.get("markets") == "h2h"
     if "soccer_epl" in url:
         return [
@@ -207,6 +234,62 @@ class TestDay3Collector(unittest.TestCase):
             # Et Plateforme Bet 2 reste bien vide en base (isolation par tenant_id)
             bet2_snap = get_tenant_market_snapshot(db_path, "plateforme-bet-2")
             self.assertEqual(bet2_snap["counts"], {"matches": 0, "promotions": 0, "casino_games": 0})
+
+    def test_active_sports_catalog_and_all_mode(self) -> None:
+        with tempfile.TemporaryDirectory() as tmpdir:
+            db_url = f"sqlite:///{(Path(tmpdir) / 'day3_all.db').as_posix()}"
+            db_path = init_database(db_url)
+            seed_default_users(db_path)
+
+            adapter = LegalSportsFeedAdapter(
+                tenant_slug="plateforme-bet-1",
+                api_key="test-key",
+                fetcher=_fake_legal_sports_fetcher,
+            )
+            sports = adapter.fetch_active_sports(include_outrights=False)
+            self.assertEqual([s["key"] for s in sports], ["soccer_epl", "basketball_nba"])
+            self.assertEqual(sports[0]["group_fr"], "Football")
+
+            asgi_app = create_app(database_url=db_url, scraper_override=adapter, enable_scheduler=False)
+            _, login_pb = asyncio.run(
+                _asgi_request(
+                    asgi_app,
+                    "POST",
+                    "/api/v1/auth/login",
+                    body_dict={
+                        "tenant_slug": "plateforme-bet-1",
+                        "email": "manager@bet-platform-1.local",
+                        "password": "BetPlat1#2026",
+                    },
+                )
+            )
+            headers_pb = {"Authorization": f"Bearer {login_pb['access_token']}"}
+
+            # Mode all : récupère upcoming (live) + sports actifs H2H (Arsenal/Chelsea + NBA + Real/Bayern = 3)
+            st_all, res_all = asyncio.run(
+                _asgi_request(
+                    asgi_app,
+                    "POST",
+                    "/api/v1/workspace/plateforme-bet-1/scrape?mode=all",
+                    extra_headers=headers_pb,
+                )
+            )
+            self.assertEqual(st_all, 200)
+            self.assertEqual(res_all["stored_counts"]["matches"], 3)
+
+            st_cat, cat_data = asyncio.run(
+                _asgi_request(
+                    asgi_app,
+                    "GET",
+                    "/api/v1/workspace/plateforme-bet-1/market/sports",
+                    extra_headers=headers_pb,
+                )
+            )
+            self.assertEqual(st_cat, 200)
+            self.assertEqual(cat_data["total_active_sports"], 2)
+            by_key = {s["key"]: s for s in cat_data["sports"]}
+            self.assertEqual(by_key["soccer_epl"]["loaded_matches"], 1)
+            self.assertEqual(by_key["basketball_nba"]["loaded_matches"], 1)
 
 
 if __name__ == "__main__":

@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import json
 import uuid
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any
 
@@ -175,11 +175,12 @@ def run_tenant_scrape(
     tenant_slug: str,
     scraper: BasePlatformScraper | None = None,
     mode: str = "full",
+    sport_key: str | None = None,
 ) -> dict[str, Any]:
-    """Lance l'adaptateur d'une marque (fast ou full) et sauvegarde le lot en base."""
+    """Lance l'adaptateur d'une marque (fast, full, all ou une ligue ciblée) et sauvegarde en base."""
     clean_mode = (mode or "full").strip().lower()
-    if clean_mode not in {"fast", "full"}:
-        raise CollectorError("Mode de collecte invalide (attendu : fast ou full).", status_code=400)
+    if clean_mode not in {"fast", "full", "all"}:
+        raise CollectorError("Mode de collecte invalide (attendu : fast, full ou all).", status_code=400)
 
     with get_connection(db_target) as conn:
         tenant = conn.execute(
@@ -194,15 +195,105 @@ def run_tenant_scrape(
     except NotImplementedError as exc:
         raise CollectorError(str(exc), status_code=501) from exc
 
-    if clean_mode == "fast" and hasattr(active_scraper, "collect_live_fast"):
+    clean_sport_key = (sport_key or "").strip()
+    if clean_sport_key and hasattr(active_scraper, "collect_sport"):
+        batch = active_scraper.collect_sport(clean_sport_key)
+    elif clean_mode == "fast" and hasattr(active_scraper, "collect_live_fast"):
         batch = active_scraper.collect_live_fast()
+    elif clean_mode == "all" and hasattr(active_scraper, "collect_every_active_sport"):
+        batch = active_scraper.collect_every_active_sport()
     else:
         batch = active_scraper.collect_all()
 
     result = save_scrape_batch(db_target, tenant["id"], batch)
     result["tenant_slug"] = tenant["slug"]
     result["mode"] = clean_mode
+    result["sport_key"] = clean_sport_key or None
+    quota = getattr(active_scraper, "last_quota", None)
+    if isinstance(quota, dict):
+        result["quota"] = quota
     return result
+
+
+def get_tenant_active_sports_catalog(
+    db_target: str | Path,
+    tenant_slug: str,
+    scraper: BasePlatformScraper | None = None,
+) -> dict[str, Any]:
+    """Retourne le catalogue complet des sports actifs The Odds API (0 crédit consommé)."""
+    with get_connection(db_target) as conn:
+        tenant = conn.execute(
+            "SELECT * FROM tenants WHERE slug = ? AND is_active = 1",
+            (tenant_slug.strip().lower(),),
+        ).fetchone()
+        if tenant is None:
+            raise CollectorError(f"Plateforme introuvable : {tenant_slug}", status_code=404)
+
+        rows = conn.execute(
+            "SELECT competition, pre_match_stats_json FROM matches WHERE tenant_id = ?",
+            (tenant["id"],),
+        ).fetchall()
+
+    counts_by_key: dict[str, int] = {}
+    counts_by_comp: dict[str, int] = {}
+    for row in rows:
+        comp_name = str(row["competition"] or "").strip()
+        if comp_name:
+            counts_by_comp[comp_name] = counts_by_comp.get(comp_name, 0) + 1
+        try:
+            stats = json.loads(row["pre_match_stats_json"] or "{}")
+            sk = str(stats.get("sport_key") or "").strip()
+            if sk:
+                counts_by_key[sk] = counts_by_key.get(sk, 0) + 1
+        except (TypeError, ValueError):
+            pass
+
+    try:
+        active_scraper = scraper or get_scraper_for_tenant(tenant["slug"], tenant["scraper_adapter"])
+    except NotImplementedError as exc:
+        raise CollectorError(str(exc), status_code=501) from exc
+
+    raw_sports: list[dict[str, Any]] = []
+    if hasattr(active_scraper, "fetch_active_sports"):
+        raw_sports = active_scraper.fetch_active_sports(include_outrights=False)
+
+    enriched: list[dict[str, Any]] = []
+    for sp in raw_sports:
+        sk = str(sp.get("key") or "")
+        title = str(sp.get("title") or sk)
+        loaded = counts_by_key.get(sk, 0) or counts_by_comp.get(title, 0)
+        enriched.append(
+            {
+                "key": sk,
+                "group": sp.get("group") or "",
+                "group_fr": sp.get("group_fr") or sp.get("group") or "Autres sports",
+                "title": title,
+                "description": sp.get("description") or "",
+                "loaded_matches": loaded,
+            }
+        )
+
+    return {
+        "tenant_slug": tenant["slug"],
+        "total_active_sports": len(enriched),
+        "sports": enriched,
+        "quota": getattr(active_scraper, "last_quota", None),
+    }
+
+
+def _resolve_live_status(stored_status: str, kickoff_iso: str | None, now_utc: datetime) -> str:
+    """Calcule le statut réel en fonction de l'heure actuelle (en direct / à venir / terminé)."""
+    if not kickoff_iso:
+        return stored_status
+    try:
+        dt = datetime.fromisoformat(kickoff_iso.replace("Z", "+00:00"))
+    except ValueError:
+        return stored_status
+    if dt > now_utc:
+        return "upcoming"
+    if now_utc - dt <= timedelta(hours=4):
+        return "live"
+    return "finished"
 
 
 def get_tenant_market_snapshot(
@@ -212,8 +303,9 @@ def get_tenant_market_snapshot(
     offset: int = 0,
 ) -> dict[str, Any]:
     """Retourne les matchs (+ cotes), promos et jeux paginés cloisonnés par marque."""
-    safe_limit = max(1, min(int(limit), 250))
+    safe_limit = max(1, min(int(limit), 2000))
     safe_offset = max(0, int(offset))
+    now_utc = datetime.now(timezone.utc)
     with get_connection(db_target) as conn:
         tenant = conn.execute(
             "SELECT * FROM tenants WHERE slug = ? AND is_active = 1",
@@ -236,7 +328,8 @@ def get_tenant_market_snapshot(
                 LIMIT 1
               )
             WHERE m.tenant_id = ?
-            ORDER BY CASE WHEN m.match_status = 'live' THEN 0 ELSE 1 END, m.kickoff_at_utc ASC
+            ORDER BY CASE WHEN m.match_status = 'live' THEN 0 WHEN m.match_status = 'upcoming' THEN 1 ELSE 2 END,
+                     m.kickoff_at_utc ASC
             LIMIT ? OFFSET ?
             """,
             (tid, safe_limit, safe_offset),
@@ -254,24 +347,30 @@ def get_tenant_market_snapshot(
 
         counts = _count_tenant_market(conn, tid)
 
-    return {
-        "tenant_slug": tenant["slug"],
-        "pagination": {"limit": safe_limit, "offset": safe_offset},
-        "counts": counts,
-        "matches": [
+    matches_out = []
+    for r in match_rows:
+        eff_status = _resolve_live_status(r["match_status"], r["kickoff_at_utc"], now_utc)
+        matches_out.append(
             {
                 "external_match_id": r["external_match_id"],
                 "competition": r["competition"],
                 "home_team": r["home_team"],
                 "away_team": r["away_team"],
                 "kickoff_at_utc": r["kickoff_at_utc"],
-                "match_status": r["match_status"],
+                "match_status": eff_status,
                 "match_url": r["match_url"],
                 "odds": {"1": r["odd_1"], "X": r["odd_x"], "2": r["odd_2"]},
                 "pre_match_stats": json.loads(r["pre_match_stats_json"] or "{}"),
             }
-            for r in match_rows
-        ],
+        )
+    status_order = {"live": 0, "upcoming": 1, "finished": 2}
+    matches_out.sort(key=lambda item: (status_order.get(item["match_status"], 1), item.get("kickoff_at_utc") or ""))
+
+    return {
+        "tenant_slug": tenant["slug"],
+        "pagination": {"limit": safe_limit, "offset": safe_offset},
+        "counts": counts,
+        "matches": matches_out,
         "promotions": [
             {
                 "title": r["title"],

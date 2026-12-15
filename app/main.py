@@ -41,6 +41,7 @@ from app.services.churn_service import (
 )
 from app.services.collector_service import (
     CollectorError,
+    get_tenant_active_sports_catalog,
     get_tenant_market_snapshot,
     run_tenant_scrape,
 )
@@ -247,6 +248,7 @@ def create_app(
     async def workspace_scrape(
         slug: str,
         mode: str = Query(default="full"),
+        sport_key: str | None = Query(default=None),
         async_run: bool = Query(default=False, alias="async"),
         authorization: str | None = Header(default=None),
     ) -> JSONResponse:
@@ -260,6 +262,7 @@ def create_app(
             clean_slug,
             scraper_override,
             mode,
+            sport_key,
         )
         return JSONResponse(result, status_code=200)
 
@@ -284,12 +287,25 @@ def create_app(
     @fastapi_app.get("/api/v1/workspace/{slug}/market", tags=["Sports Feed"])
     def workspace_market(
         slug: str,
-        limit: int = Query(default=100, ge=1, le=250),
+        limit: int = Query(default=100, ge=1, le=2000),
         offset: int = Query(default=0, ge=0),
         authorization: str | None = Header(default=None),
     ) -> dict[str, Any]:
         clean_slug, _payload, _user_out = _authorize_workspace(slug, authorization)
         return get_tenant_market_snapshot(active_db_url, clean_slug, limit=limit, offset=offset)
+
+    @fastapi_app.get("/api/v1/workspace/{slug}/market/sports", tags=["Sports Feed"])
+    async def workspace_market_sports(
+        slug: str,
+        authorization: str | None = Header(default=None),
+    ) -> dict[str, Any]:
+        clean_slug, _payload, _user_out = _authorize_workspace(slug, authorization)
+        return await run_in_threadpool(
+            get_tenant_active_sports_catalog,
+            active_db_url,
+            clean_slug,
+            scraper_override,
+        )
 
     @fastapi_app.post("/api/v1/workspace/{slug}/players/import", tags=["ML Engine"])
     async def workspace_players_import(

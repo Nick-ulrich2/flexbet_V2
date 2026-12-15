@@ -1,4 +1,5 @@
 import type {
+  ActiveSportsCatalogResponse,
   CampaignGenerateResponse,
   CampaignListResponse,
   ChurnSummary,
@@ -291,7 +292,7 @@ export async function importPlayersCsv(
 export async function fetchMarketSnapshot(
   slug: string,
   token: string,
-  limit = 250
+  limit = 1500
 ): Promise<MarketSnapshotResponse> {
   return apiRequest<MarketSnapshotResponse>(
     `/api/v1/workspace/${encodeURIComponent(slug)}/market?limit=${limit}`,
@@ -304,13 +305,33 @@ export async function fetchMarketSnapshot(
   );
 }
 
+export async function fetchActiveSportsCatalog(
+  slug: string,
+  token: string
+): Promise<ActiveSportsCatalogResponse> {
+  return apiRequest<ActiveSportsCatalogResponse>(
+    `/api/v1/workspace/${encodeURIComponent(slug)}/market/sports`,
+    {
+      method: "GET",
+      headers: {
+        Authorization: `Bearer ${token}`,
+      },
+    }
+  );
+}
+
 export async function refreshSportsFeed(
   slug: string,
   token: string,
-  mode: "fast" | "full" = "full"
+  mode: "fast" | "full" | "all" = "full",
+  sportKey?: string
 ): Promise<ScrapeResultResponse> {
+  const params = new URLSearchParams({ mode });
+  if (sportKey && sportKey.trim()) {
+    params.set("sport_key", sportKey.trim());
+  }
   return apiRequest<ScrapeResultResponse>(
-    `/api/v1/workspace/${encodeURIComponent(slug)}/scrape?mode=${mode}`,
+    `/api/v1/workspace/${encodeURIComponent(slug)}/scrape?${params.toString()}`,
     {
       method: "POST",
       headers: {
