@@ -89,6 +89,7 @@ export interface ChurnTarget {
 export interface ChurnTargetsResponse {
   tenant_slug: string;
   exclude_rg: boolean;
+  only_rg?: boolean;
   pagination: {
     limit: number;
     offset: number;

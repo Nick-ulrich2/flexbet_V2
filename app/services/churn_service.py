@@ -313,12 +313,13 @@ def list_churn_targets(
     db_target: str | Path,
     tenant_slug: str,
     exclude_rg: bool = True,
+    only_rg: bool = False,
     risk_level: str | None = None,
     persona: str | None = None,
     limit: int = 50,
     offset: int = 0,
 ) -> dict[str, Any]:
-    """Liste les joueurs ciblables triés par risque décroissant (exclusion RG active par défaut)."""
+    """Liste les joueurs ciblables (ou à ne jamais contacter si only_rg=True) triés par risque décroissant."""
     with get_connection(db_target) as conn:
         tenant = _resolve_tenant(conn, tenant_slug)
         tid = tenant["id"]
@@ -326,11 +327,17 @@ def list_churn_targets(
         clauses = ["tenant_id = ?"]
         params: list[Any] = [tid]
 
-        if exclude_rg:
+        if only_rg:
+            clauses.append("responsible_gambling_flag = 1")
+        elif exclude_rg:
             clauses.append("responsible_gambling_flag = 0")
         if risk_level:
-            clauses.append("risk_level = ?")
-            params.append(risk_level.strip())
+            clean_risk = risk_level.strip()
+            if clean_risk.lower() == "at_risk":
+                clauses.append("risk_level IN ('Critique', 'Modéré')")
+            else:
+                clauses.append("risk_level = ?")
+                params.append(clean_risk)
         if persona:
             clauses.append("persona = ?")
             params.append(persona.strip())
@@ -360,7 +367,8 @@ def list_churn_targets(
 
     return {
         "tenant_slug": tenant["slug"],
-        "exclude_rg": exclude_rg,
+        "exclude_rg": False if only_rg else exclude_rg,
+        "only_rg": only_rg,
         "pagination": {"limit": safe_limit, "offset": safe_offset},
         "total_matching": int(total_matching),
         "returned_count": len(rows),

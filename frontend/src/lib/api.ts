@@ -145,6 +145,7 @@ export async function fetchChurnTargets(
   token: string,
   options: {
     excludeRg?: boolean;
+    onlyRg?: boolean;
     riskLevel?: string;
     persona?: string;
     limit?: number;
@@ -154,6 +155,9 @@ export async function fetchChurnTargets(
   const params = new URLSearchParams();
   if (options.excludeRg !== undefined) {
     params.set("exclude_rg", String(options.excludeRg));
+  }
+  if (options.onlyRg !== undefined) {
+    params.set("only_rg", String(options.onlyRg));
   }
   if (options.riskLevel) {
     params.set("risk_level", options.riskLevel);

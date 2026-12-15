@@ -330,6 +330,7 @@ def create_app(
     def workspace_churn_targets(
         slug: str,
         exclude_rg: bool = Query(default=True),
+        only_rg: bool = Query(default=False),
         risk_level: str | None = Query(default=None),
         persona: str | None = Query(default=None),
         limit: int = Query(default=50, ge=1, le=200),
@@ -341,6 +342,7 @@ def create_app(
             active_db_url,
             clean_slug,
             exclude_rg=exclude_rg,
+            only_rg=only_rg,
             risk_level=risk_level,
             persona=persona,
             limit=limit,

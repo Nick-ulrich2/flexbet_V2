@@ -6,10 +6,12 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   AlertTriangle,
   ArrowRight,
+  Ban,
   CheckCircle2,
+  ChevronLeft,
+  ChevronRight,
   Loader2,
   RefreshCw,
-  ShieldCheck,
   Sparkles,
   Upload,
   UserCheck,
@@ -28,8 +30,10 @@ import {
 import { clearSession, readSession, type StoredSession } from "@/lib/session";
 import type { ChurnSummary, ChurnTarget, WorkspaceContext } from "@/lib/types";
 
-type ChartView = "critical" | "moderate" | "all_risk";
+type ListCategory = "at_risk" | "urgent" | "never_contact";
 type QuickFocus = "Critique" | "Modéré";
+
+const PAGE_SIZE = 15;
 
 function formatCount(value: number): string {
   return value.toLocaleString("fr-FR");
@@ -47,7 +51,18 @@ export default function DashboardPage() {
   const [session, setSession] = useState<StoredSession | null>(null);
   const [context, setContext] = useState<WorkspaceContext | null>(null);
   const [summary, setSummary] = useState<ChurnSummary | null>(null);
+
+  const [category, setCategory] = useState<ListCategory>("at_risk");
+  const [selectedPersona, setSelectedPersona] = useState<string>("");
+  const [pageOffset, setPageOffset] = useState<number>(0);
+
   const [targets, setTargets] = useState<ChurnTarget[]>([]);
+  const [totalMatching, setTotalMatching] = useState<number>(0);
+  const [categoryCounts, setCategoryCounts] = useState({
+    atRisk: 0,
+    urgent: 0,
+    neverContact: 0,
+  });
 
   const [loading, setLoading] = useState<boolean>(true);
   const [targetsLoading, setTargetsLoading] = useState<boolean>(false);
@@ -57,11 +72,76 @@ export default function DashboardPage() {
     text: string;
   } | null>(null);
 
-  const [searchQuery, setSearchQuery] = useState<string>("");
-  const [excludeRg, setExcludeRg] = useState<boolean>(true);
-  const [chartView, setChartView] = useState<ChartView>("critical");
   const [quickFocus, setQuickFocus] = useState<QuickFocus>("Critique");
-  const [selectedPersona, setSelectedPersona] = useState<string>("");
+  const [campaignPersona, setCampaignPersona] = useState<string>("");
+
+  const fetchCategoryCounts = useCallback(
+    async (slug: string, token: string) => {
+      const [atRiskRes, urgentRes, neverRes] = await Promise.all([
+        fetchChurnTargets(slug, token, {
+          excludeRg: true,
+          riskLevel: "at_risk",
+          limit: 1,
+        }),
+        fetchChurnTargets(slug, token, {
+          excludeRg: true,
+          riskLevel: "Critique",
+          limit: 1,
+        }),
+        fetchChurnTargets(slug, token, {
+          excludeRg: false,
+          onlyRg: true,
+          limit: 1,
+        }),
+      ]);
+      setCategoryCounts({
+        atRisk: atRiskRes.total_matching,
+        urgent: urgentRes.total_matching,
+        neverContact: neverRes.total_matching,
+      });
+    },
+    []
+  );
+
+  const fetchActiveList = useCallback(
+    async (
+      slug: string,
+      token: string,
+      opts: { cat: ListCategory; persona: string; offset: number }
+    ) => {
+      const params =
+        opts.cat === "never_contact"
+          ? {
+              excludeRg: false,
+              onlyRg: true,
+              persona: opts.persona || undefined,
+              limit: PAGE_SIZE,
+              offset: opts.offset,
+            }
+          : opts.cat === "urgent"
+            ? {
+                excludeRg: true,
+                onlyRg: false,
+                riskLevel: "Critique",
+                persona: opts.persona || undefined,
+                limit: PAGE_SIZE,
+                offset: opts.offset,
+              }
+            : {
+                excludeRg: true,
+                onlyRg: false,
+                riskLevel: "at_risk",
+                persona: opts.persona || undefined,
+                limit: PAGE_SIZE,
+                offset: opts.offset,
+              };
+
+      const res = await fetchChurnTargets(slug, token, params);
+      setTargets(res.targets);
+      setTotalMatching(res.total_matching);
+    },
+    []
+  );
 
   const loadOverview = useCallback(async (activeSession: StoredSession) => {
     const [ws, churnSum] = await Promise.all([
@@ -87,14 +167,14 @@ export default function DashboardPage() {
         const churnSum = await loadOverview(activeSession);
         if (cancelled) return;
         if (churnSum.has_model) {
-          const targetsRes = await fetchChurnTargets(
-            activeSession.tenant.slug,
-            activeSession.token,
-            { excludeRg: true, limit: 40 }
-          );
-          if (!cancelled) {
-            setTargets(targetsRes.targets);
-          }
+          await Promise.all([
+            fetchCategoryCounts(activeSession.tenant.slug, activeSession.token),
+            fetchActiveList(activeSession.tenant.slug, activeSession.token, {
+              cat: "at_risk",
+              persona: "",
+              offset: 0,
+            }),
+          ]);
         }
       } catch (err) {
         if (err instanceof ApiError && (err.status === 401 || err.status === 403)) {
@@ -123,57 +203,28 @@ export default function DashboardPage() {
     return () => {
       cancelled = true;
     };
-  }, [loadOverview, router]);
+  }, [fetchActiveList, fetchCategoryCounts, loadOverview, router]);
 
-  const reloadTargetsOnly = useCallback(
-    async (
-      activeSession: StoredSession,
-      opts: { nextExcludeRg: boolean; nextPersona: string }
-    ) => {
-      setTargetsLoading(true);
-      try {
-        const res = await fetchChurnTargets(
-          activeSession.tenant.slug,
-          activeSession.token,
-          {
-            excludeRg: opts.nextExcludeRg,
-            persona: opts.nextPersona || undefined,
-            limit: 40,
-          }
-        );
-        setTargets(res.targets);
-      } catch (err) {
-        if (err instanceof ApiError && (err.status === 401 || err.status === 403)) {
-          clearSession();
-          router.replace("/login");
-          return;
-        }
-      } finally {
-        setTargetsLoading(false);
+  async function applyListFilter(opts: {
+    cat: ListCategory;
+    persona: string;
+    offset: number;
+  }) {
+    if (!session || !summary?.has_model) return;
+    setCategory(opts.cat);
+    setSelectedPersona(opts.persona);
+    setPageOffset(opts.offset);
+    setTargetsLoading(true);
+    try {
+      await fetchActiveList(session.tenant.slug, session.token, opts);
+    } catch (err) {
+      if (err instanceof ApiError && (err.status === 401 || err.status === 403)) {
+        clearSession();
+        router.replace("/login");
+        return;
       }
-    },
-    [router]
-  );
-
-  async function handleToggleExcludeRg() {
-    if (!session) return;
-    const nextValue = !excludeRg;
-    setExcludeRg(nextValue);
-    if (summary?.has_model) {
-      await reloadTargetsOnly(session, {
-        nextExcludeRg: nextValue,
-        nextPersona: selectedPersona,
-      });
-    }
-  }
-
-  async function handlePersonaChange(nextPersona: string) {
-    setSelectedPersona(nextPersona);
-    if (session && summary?.has_model) {
-      await reloadTargetsOnly(session, {
-        nextExcludeRg: excludeRg,
-        nextPersona,
-      });
+    } finally {
+      setTargetsLoading(false);
     }
   }
 
@@ -188,10 +239,15 @@ export default function DashboardPage() {
       );
       const churnSum = await loadOverview(session);
       if (churnSum.has_model) {
-        await reloadTargetsOnly(session, {
-          nextExcludeRg: excludeRg,
-          nextPersona: selectedPersona,
-        });
+        await Promise.all([
+          fetchCategoryCounts(session.tenant.slug, session.token),
+          fetchActiveList(session.tenant.slug, session.token, {
+            cat: category,
+            persona: selectedPersona,
+            offset: 0,
+          }),
+        ]);
+        setPageOffset(0);
       }
       setFeedback({
         type: "success",
@@ -229,10 +285,15 @@ export default function DashboardPage() {
       await trainChurnModel(session.tenant.slug, session.token);
       const churnSum = await loadOverview(session);
       if (churnSum.has_model) {
-        await reloadTargetsOnly(session, {
-          nextExcludeRg: excludeRg,
-          nextPersona: selectedPersona,
-        });
+        await Promise.all([
+          fetchCategoryCounts(session.tenant.slug, session.token),
+          fetchActiveList(session.tenant.slug, session.token, {
+            cat: category,
+            persona: selectedPersona,
+            offset: 0,
+          }),
+        ]);
+        setPageOffset(0);
       }
       setFeedback({
         type: "success",
@@ -255,74 +316,33 @@ export default function DashboardPage() {
   const activeUser = context?.user ?? session?.user;
 
   const totalPlayers = summary?.totals.total_players ?? 0;
-  const criticalCount = summary?.by_risk_level?.["Critique"] ?? 0;
-  const moderateCount = summary?.by_risk_level?.["Modéré"] ?? 0;
-  const lowCount = summary?.by_risk_level?.["Faible"] ?? 0;
-  const atRiskTotal = criticalCount + moderateCount;
   const eligibleCount = summary?.totals.eligible_marketing ?? 0;
-  const excludedRgCount = summary?.totals.excluded_rg ?? 0;
 
   const personas = useMemo(() => summary?.by_persona ?? [], [summary]);
 
-  const personaChartRows = useMemo(() => {
-    const rows = personas.map((p) => {
-      const count =
-        chartView === "critical"
-          ? p.critical_count
-          : chartView === "moderate"
-            ? p.moderate_count
-            : p.critical_count + p.moderate_count;
-      return {
-        ...p,
-        focusCount: count,
-      };
-    });
-    const maxVal = Math.max(1, ...rows.map((r) => r.focusCount));
-    return rows
-      .sort((a, b) => b.focusCount - a.focusCount)
-      .map((r) => ({
-        ...r,
-        barPct: Math.max(6, Math.round((r.focusCount / maxVal) * 100)),
-      }));
-  }, [personas, chartView]);
-
   const campaignEstimatedTargets = useMemo(() => {
     if (!summary?.has_model) return 0;
-    if (selectedPersona) {
-      const match = personas.find((p) => p.persona === selectedPersona);
+    if (campaignPersona) {
+      const match = personas.find((p) => p.persona === campaignPersona);
       if (!match) return 0;
       const rawCount =
         quickFocus === "Critique" ? match.critical_count : match.moderate_count;
-      if (!excludeRg || totalPlayers === 0) return rawCount;
-      return Math.round(rawCount * (eligibleCount / totalPlayers));
+      return totalPlayers === 0
+        ? rawCount
+        : Math.round(rawCount * (eligibleCount / totalPlayers));
     }
-    const rawTotal = quickFocus === "Critique" ? criticalCount : moderateCount;
-    if (!excludeRg || totalPlayers === 0) return rawTotal;
-    return Math.round(rawTotal * (eligibleCount / totalPlayers));
+    return quickFocus === "Critique"
+      ? categoryCounts.urgent
+      : Math.max(0, categoryCounts.atRisk - categoryCounts.urgent);
   }, [
     summary,
-    selectedPersona,
+    campaignPersona,
     personas,
     quickFocus,
-    excludeRg,
     totalPlayers,
     eligibleCount,
-    criticalCount,
-    moderateCount,
+    categoryCounts,
   ]);
-
-  const filteredTargets = useMemo(() => {
-    const q = searchQuery.trim().toLowerCase();
-    const list = q
-      ? targets.filter(
-          (t) =>
-            t.player_ref.toLowerCase().includes(q) ||
-            t.persona.toLowerCase().includes(q) ||
-            t.top_reasons.some((r) => r.toLowerCase().includes(q))
-        )
-      : targets;
-    return list.slice(0, 8);
-  }, [targets, searchQuery]);
 
   if (!session || !activeTenant || !activeUser) {
     return (
@@ -332,15 +352,13 @@ export default function DashboardPage() {
     );
   }
 
+  const startIndex = totalMatching === 0 ? 0 : pageOffset + 1;
+  const endIndex = Math.min(pageOffset + targets.length, totalMatching);
+  const canPrev = pageOffset > 0;
+  const canNext = pageOffset + PAGE_SIZE < totalMatching;
+
   return (
-    <AppShell
-      tenant={activeTenant}
-      user={activeUser}
-      token={session.token}
-      searchValue={searchQuery}
-      onSearchChange={setSearchQuery}
-      searchPlaceholder="Rechercher un joueur (ex. SUB-00589) ou une raison..."
-    >
+    <AppShell tenant={activeTenant} user={activeUser} token={session.token}>
       <input
         ref={fileInputRef}
         type="file"
@@ -349,18 +367,15 @@ export default function DashboardPage() {
         onChange={(e) => void handleFileSelected(e)}
       />
 
-      {/* En-tête éditorial aligné sur /login */}
+      {/* En-tête simple demandé */}
       <div className="mb-7 flex flex-col gap-4 md:flex-row md:items-center md:justify-between">
         <div>
           <h1 className="font-serif text-3xl sm:text-[2.2rem] font-semibold tracking-[-0.02em] text-[#121215]">
-            Bonjour, {activeUser.full_name}
+            Bonjour, Manager
           </h1>
           <p className="mt-1 text-sm text-[#6B7280]">
-            Suivez vos joueurs sur{" "}
-            <span className="font-semibold text-[#121215]">
-              {activeTenant.name}
-            </span>{" "}
-            et repérez ceux qui risquent de partir.
+            Suivez vos joueurs sur &laquo;{activeTenant.name}&raquo; et repérez
+            ceux qui risquent de partir.
           </p>
         </div>
 
@@ -419,22 +434,15 @@ export default function DashboardPage() {
         </div>
       )}
 
-      {/* Chargement ou plateforme sans liste de joueurs */}
       {loading ? (
-        <div className="grid grid-cols-1 gap-6 xl:grid-cols-12">
-          <div className="space-y-6 xl:col-span-8">
-            <div className="grid grid-cols-1 gap-4 sm:grid-cols-3">
-              <div className="h-28 animate-pulse rounded-2xl bg-[#E5E7EB]/70" />
-              <div className="h-28 animate-pulse rounded-2xl bg-[#E5E7EB]/70" />
-              <div className="h-28 animate-pulse rounded-2xl bg-[#E5E7EB]/70" />
-            </div>
-            <div className="h-56 animate-pulse rounded-2xl bg-[#E5E7EB]/70" />
-            <div className="h-72 animate-pulse rounded-2xl bg-[#E5E7EB]/70" />
+        <div className="space-y-6">
+          <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 xl:grid-cols-4">
+            <div className="h-28 animate-pulse rounded-2xl bg-[#E5E7EB]/70" />
+            <div className="h-28 animate-pulse rounded-2xl bg-[#E5E7EB]/70" />
+            <div className="h-28 animate-pulse rounded-2xl bg-[#E5E7EB]/70" />
+            <div className="h-28 animate-pulse rounded-2xl bg-[#E5E7EB]/70" />
           </div>
-          <div className="space-y-6 xl:col-span-4">
-            <div className="h-72 animate-pulse rounded-2xl bg-[#E5E7EB]/70" />
-            <div className="h-80 animate-pulse rounded-2xl bg-[#E5E7EB]/70" />
-          </div>
+          <div className="h-96 animate-pulse rounded-2xl bg-[#E5E7EB]/70" />
         </div>
       ) : !summary?.has_model ? (
         <section className="rounded-2xl border border-[#E5E7EB] bg-white p-8 sm:p-10 text-center shadow-[0_1px_3px_rgba(18,18,21,0.04)]">
@@ -462,480 +470,516 @@ export default function DashboardPage() {
           </div>
         </section>
       ) : (
-        /* Grille Bento 8 / 4 style CryptoSphere dans la charte claire FlexBet */
-        <div className="grid grid-cols-1 gap-6 xl:grid-cols-12">
-          {/* COLONNE GAUCHE (8/12) */}
-          <div className="space-y-6 xl:col-span-8">
-            {/* 1. Trois cartes chiffres clés */}
-            <div className="grid grid-cols-1 gap-4 sm:grid-cols-3">
-              <div className="rounded-2xl border border-[#E5E7EB] bg-white p-5 shadow-[0_1px_3px_rgba(18,18,21,0.04)]">
-                <p className="text-xs font-medium text-[#6B7280]">
-                  Total des joueurs
-                </p>
-                <p className="mt-2 font-serif text-3xl font-semibold tracking-tight text-[#121215] tabular-nums">
-                  {formatCount(totalPlayers)}
-                </p>
-                <p className="mt-2 text-xs text-[#6B7280]">
-                  Base complète de la plateforme
-                </p>
-              </div>
-
-              <div className="rounded-2xl border border-[#E5E7EB] bg-white p-5 shadow-[0_1px_3px_rgba(18,18,21,0.04)]">
-                <p className="text-xs font-medium text-[#6B7280]">
-                  Risquent de partir
-                </p>
-                <p className="mt-2 font-serif text-3xl font-semibold tracking-tight text-[#121215] tabular-nums">
-                  {formatCount(atRiskTotal)}
-                </p>
-                <p className="mt-2 text-xs font-medium text-amber-700">
-                  {formatPct(atRiskTotal, totalPlayers)} du total · À recontacter
-                </p>
-              </div>
-
-              <div className="rounded-2xl border border-[#E5E7EB] bg-white p-5 shadow-[0_1px_3px_rgba(18,18,21,0.04)]">
-                <p className="text-xs font-medium text-[#6B7280]">
-                  Départs urgents
-                </p>
-                <p className="mt-2 font-serif text-3xl font-semibold tracking-tight text-[#B10036] tabular-nums">
-                  {formatCount(criticalCount)}
-                </p>
-                <p className="mt-2 text-xs font-medium text-[#B10036]">
-                  {formatPct(criticalCount, totalPlayers)} · Priorité immédiate
-                </p>
-              </div>
+        <>
+          {/* 4 Cartes chiffres clés (cliquables pour filtrer les listes en dessous) */}
+          <div className="mb-6 grid grid-cols-1 gap-4 sm:grid-cols-2 xl:grid-cols-4">
+            <div className="rounded-2xl border border-[#E5E7EB] bg-white p-5 shadow-[0_1px_3px_rgba(18,18,21,0.04)]">
+              <p className="text-xs font-medium text-[#6B7280]">
+                Total des joueurs
+              </p>
+              <p className="mt-2 font-serif text-3xl font-semibold tracking-tight text-[#121215] tabular-nums">
+                {formatCount(totalPlayers)}
+              </p>
+              <p className="mt-2 text-xs text-[#6B7280]">
+                Base complète de la plateforme
+              </p>
             </div>
 
-            {/* 2. Carte Santé de la plateforme (carte sombre signature + contrôles clairs) */}
-            <section
-              aria-label="Santé globale de vos joueurs"
-              className="rounded-2xl border border-[#E5E7EB] bg-white p-5 sm:p-6 shadow-[0_1px_3px_rgba(18,18,21,0.04)]"
+            <button
+              type="button"
+              onClick={() =>
+                void applyListFilter({
+                  cat: "at_risk",
+                  persona: selectedPersona,
+                  offset: 0,
+                })
+              }
+              className={`cursor-pointer rounded-2xl border bg-white p-5 text-left shadow-[0_1px_3px_rgba(18,18,21,0.04)] transition-colors ${
+                category === "at_risk"
+                  ? "border-[#121215] ring-1 ring-[#121215]/10"
+                  : "border-[#E5E7EB] hover:border-[#D1D5DB]"
+              }`}
             >
-              <div className="mb-4 flex items-center justify-between gap-3">
-                <div>
-                  <h2 className="font-serif text-xl font-semibold text-[#121215]">
-                    Santé de vos joueurs
-                  </h2>
-                  <p className="text-xs text-[#6B7280]">
-                    Qui reste fidèle et qui peut recevoir vos messages
-                  </p>
-                </div>
-                <span className="shrink-0 whitespace-nowrap rounded-full border border-[#E5E7EB] bg-[#F9FAFB] px-3 py-1 text-[11px] font-medium text-[#374151]">
-                  {formatCount(personas.length)} profils suivis
-                </span>
-              </div>
+              <p className="text-xs font-medium text-[#6B7280]">
+                Risquent de partir
+              </p>
+              <p className="mt-2 font-serif text-3xl font-semibold tracking-tight text-[#121215] tabular-nums">
+                {formatCount(categoryCounts.atRisk)}
+              </p>
+              <p className="mt-2 text-xs font-medium text-amber-700">
+                {formatPct(categoryCounts.atRisk, totalPlayers)} · Contactables
+              </p>
+            </button>
 
-              <div className="grid grid-cols-1 gap-6 md:grid-cols-12 md:items-center">
-                {/* Bloc carte sombre signature rappelant le visuel gauche du login */}
-                <div className="relative overflow-hidden rounded-2xl bg-[#0B0A0E] p-5 text-[#FCFBFA] shadow-[0_18px_40px_-20px_rgba(18,18,21,0.55)] md:col-span-7">
-                  <div
-                    aria-hidden="true"
-                    className="pointer-events-none absolute -right-10 -bottom-10 h-44 w-44 rounded-full bg-[#B10036]/40 blur-2xl"
-                  />
-
-                  <div className="relative z-10 flex items-center justify-between">
-                    <span className="text-xs font-semibold uppercase tracking-wider text-white/80">
-                      {activeTenant.name}
-                    </span>
-                    <span className="inline-flex items-center gap-1.5 text-xs font-medium text-emerald-300">
-                      <span className="h-2 w-2 rounded-full bg-emerald-400" />
-                      Suivi actif
-                    </span>
-                  </div>
-
-                  <div className="relative z-10 mt-6">
-                    <p className="text-xs text-white/65">Joueurs fidèles</p>
-                    <div className="mt-1 flex items-baseline gap-3">
-                      <span className="font-serif text-3xl font-semibold text-white tabular-nums">
-                        {formatCount(lowCount)}
-                      </span>
-                      <span className="text-xs font-medium text-emerald-300">
-                        ({formatPct(lowCount, totalPlayers)} stables)
-                      </span>
-                    </div>
-                  </div>
-
-                  <div className="relative z-10 mt-5">
-                    <div className="flex h-2.5 w-full overflow-hidden rounded-full bg-white/15">
-                      <div
-                        style={{
-                          width: `${totalPlayers ? (lowCount / totalPlayers) * 100 : 0}%`,
-                        }}
-                        className="bg-emerald-400"
-                        title="Fidèles"
-                      />
-                      <div
-                        style={{
-                          width: `${totalPlayers ? (moderateCount / totalPlayers) * 100 : 0}%`,
-                        }}
-                        className="bg-amber-400"
-                        title="À surveiller"
-                      />
-                      <div
-                        style={{
-                          width: `${totalPlayers ? (criticalCount / totalPlayers) * 100 : 0}%`,
-                        }}
-                        className="bg-[#B10036]"
-                        title="Départs urgents"
-                      />
-                    </div>
-                    <div className="mt-2.5 flex flex-wrap items-center gap-4 text-[11px] text-white/80">
-                      <span className="inline-flex items-center gap-1.5">
-                        <span className="h-2 w-2 rounded-full bg-emerald-400" />
-                        Fidèles ({formatCount(lowCount)})
-                      </span>
-                      <span className="inline-flex items-center gap-1.5">
-                        <span className="h-2 w-2 rounded-full bg-amber-400" />
-                        À surveiller ({formatCount(moderateCount)})
-                      </span>
-                      <span className="inline-flex items-center gap-1.5">
-                        <span className="h-2 w-2 rounded-full bg-[#B10036]" />
-                        Urgents ({formatCount(criticalCount)})
-                      </span>
-                    </div>
-                  </div>
-                </div>
-
-                {/* Chiffres éligibles & interrupteur protection */}
-                <div className="space-y-4 md:col-span-5">
-                  <div>
-                    <p className="text-xs text-[#6B7280]">
-                      Joueurs contactables
-                    </p>
-                    <p className="mt-0.5 font-serif text-2xl font-semibold text-[#121215] tabular-nums">
-                      {formatCount(eligibleCount)}
-                    </p>
-                  </div>
-
-                  <div>
-                    <p className="text-xs text-[#6B7280]">
-                      Protégés (pas de SMS promo)
-                    </p>
-                    <p className="mt-0.5 text-base font-semibold text-[#374151] tabular-nums">
-                      {formatCount(excludedRgCount)} joueurs
-                    </p>
-                  </div>
-
-                  <div className="rounded-xl border border-[#E5E7EB] bg-[#F9FAFB] p-3.5">
-                    <div className="flex items-center justify-between gap-3">
-                      <span className="flex items-center gap-2 text-xs font-semibold text-[#121215]">
-                        <ShieldCheck className="h-4 w-4 text-emerald-600" />
-                        Filtre Jeu Responsable
-                      </span>
-                      <button
-                        type="button"
-                        role="switch"
-                        aria-checked={excludeRg}
-                        aria-label="Activer le filtre Jeu Responsable"
-                        onClick={() => void handleToggleExcludeRg()}
-                        className={`relative inline-flex h-6 w-11 shrink-0 cursor-pointer items-center rounded-full transition-colors ${
-                          excludeRg ? "bg-[#B10036]" : "bg-[#D1D5DB]"
-                        }`}
-                      >
-                        <span
-                          className={`inline-block h-4 w-4 transform rounded-full bg-white shadow-xs transition-transform ${
-                            excludeRg ? "translate-x-6" : "translate-x-1"
-                          }`}
-                        />
-                      </button>
-                    </div>
-                    <p className="mt-1.5 text-[11px] leading-relaxed text-[#6B7280]">
-                      {excludeRg
-                        ? "Les joueurs en difficulté sont exclus des listes d'envoi."
-                        : "Attention : tous les joueurs sont affichés, y compris protégés."}
-                    </p>
-                  </div>
-                </div>
-              </div>
-            </section>
-
-            {/* 3. Qui risque le plus de partir ? */}
-            <section
-              aria-label="Groupes de joueurs qui risquent le plus de partir"
-              className="rounded-2xl border border-[#E5E7EB] bg-white p-5 sm:p-6 shadow-[0_1px_3px_rgba(18,18,21,0.04)]"
+            <button
+              type="button"
+              onClick={() =>
+                void applyListFilter({
+                  cat: "urgent",
+                  persona: selectedPersona,
+                  offset: 0,
+                })
+              }
+              className={`cursor-pointer rounded-2xl border bg-white p-5 text-left shadow-[0_1px_3px_rgba(18,18,21,0.04)] transition-colors ${
+                category === "urgent"
+                  ? "border-[#B10036] ring-1 ring-[#B10036]/15"
+                  : "border-[#E5E7EB] hover:border-[#D1D5DB]"
+              }`}
             >
-              <div className="mb-5 flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
-                <div>
-                  <h2 className="font-serif text-xl font-semibold text-[#121215]">
-                    Qui risque le plus de partir ?
-                  </h2>
-                  <p className="text-xs text-[#6B7280]">
-                    Classement des groupes selon le nombre de joueurs à recontacter
-                  </p>
-                </div>
+              <p className="text-xs font-medium text-[#6B7280]">
+                Départs urgents
+              </p>
+              <p className="mt-2 font-serif text-3xl font-semibold tracking-tight text-[#B10036] tabular-nums">
+                {formatCount(categoryCounts.urgent)}
+              </p>
+              <p className="mt-2 text-xs font-medium text-[#B10036]">
+                {formatPct(categoryCounts.urgent, totalPlayers)} · Action rapide
+              </p>
+            </button>
 
-                <div className="inline-flex rounded-xl border border-[#E5E7EB] bg-[#F3F4F6] p-1 text-xs">
-                  {(
-                    [
-                      { id: "critical", label: "Urgents" },
-                      { id: "moderate", label: "À surveiller" },
-                      { id: "all_risk", label: "Tous à risque" },
-                    ] as const
-                  ).map((tab) => {
-                    const active = chartView === tab.id;
-                    return (
-                      <button
-                        key={tab.id}
-                        type="button"
-                        onClick={() => setChartView(tab.id)}
-                        className={`cursor-pointer whitespace-nowrap rounded-lg px-3 py-1.5 font-medium transition-colors ${
-                          active
-                            ? "bg-[#121215] text-white shadow-2xs"
-                            : "text-[#4B5563] hover:text-[#121215]"
-                        }`}
-                      >
-                        {tab.label}
-                      </button>
-                    );
-                  })}
-                </div>
-              </div>
-
-              <div className="space-y-3.5">
-                {personaChartRows.map((row) => {
-                  const selected = selectedPersona === row.persona;
-                  return (
-                    <button
-                      key={row.persona}
-                      type="button"
-                      onClick={() =>
-                        void handlePersonaChange(selected ? "" : row.persona)
-                      }
-                      className={`w-full cursor-pointer rounded-xl border p-3.5 text-left transition-colors ${
-                        selected
-                          ? "border-[#B10036] bg-[#B10036]/[0.04]"
-                          : "border-[#E5E7EB] bg-[#FCFBFA] hover:border-[#D1D5DB] hover:bg-white"
-                      }`}
-                    >
-                      <div className="flex flex-wrap items-center justify-between gap-2 text-xs sm:text-sm">
-                        <span className="font-semibold text-[#121215]">
-                          {row.persona}
-                        </span>
-                        <div className="flex items-center gap-3 text-xs">
-                          <span className="text-[#6B7280]">
-                            Risque moyen :{" "}
-                            <span className="font-semibold text-[#121215]">
-                              {row.avg_risk_pct.toFixed(1).replace(".", ",")} %
-                            </span>
-                          </span>
-                          <span className="font-semibold text-[#B10036] tabular-nums">
-                            {formatCount(row.focusCount)} joueurs
-                          </span>
-                        </div>
-                      </div>
-
-                      <div className="mt-2.5 h-2 w-full overflow-hidden rounded-full bg-[#E5E7EB]">
-                        <div
-                          style={{ width: `${row.barPct}%` }}
-                          className={`h-full rounded-full transition-all duration-300 ${
-                            chartView === "moderate"
-                              ? "bg-amber-500"
-                              : "bg-[#B10036]"
-                          }`}
-                        />
-                      </div>
-                    </button>
-                  );
-                })}
-              </div>
-            </section>
+            <button
+              type="button"
+              onClick={() =>
+                void applyListFilter({
+                  cat: "never_contact",
+                  persona: selectedPersona,
+                  offset: 0,
+                })
+              }
+              className={`cursor-pointer rounded-2xl border bg-white p-5 text-left shadow-[0_1px_3px_rgba(18,18,21,0.04)] transition-colors ${
+                category === "never_contact"
+                  ? "border-[#121215] ring-1 ring-[#121215]/10"
+                  : "border-[#E5E7EB] hover:border-[#D1D5DB]"
+              }`}
+            >
+              <p className="text-xs font-medium text-[#6B7280]">
+                À ne jamais contacter
+              </p>
+              <p className="mt-2 font-serif text-3xl font-semibold tracking-tight text-[#374151] tabular-nums">
+                {formatCount(categoryCounts.neverContact)}
+              </p>
+              <p className="mt-2 text-xs font-medium text-[#6B7280]">
+                Exclus · Jeu Responsable
+              </p>
+            </button>
           </div>
 
-          {/* COLONNE DROITE (4/12) */}
-          <div className="space-y-6 xl:col-span-4">
-            {/* 4. Préparer une campagne */}
+          {/* Zone principale : 8 cols Liste filtrable 3 catégories / 4 cols Préparer campagne */}
+          <div className="grid grid-cols-1 gap-6 xl:grid-cols-12">
+            {/* GAUCHE : 3 catégories filtrables */}
             <section
-              aria-label="Préparer une campagne SMS"
-              className="rounded-2xl border border-[#E5E7EB] bg-white p-5 sm:p-6 shadow-[0_1px_3px_rgba(18,18,21,0.04)]"
+              aria-label="Listes de joueurs par catégorie"
+              className="xl:col-span-8 rounded-2xl border border-[#E5E7EB] bg-white p-5 sm:p-6 shadow-[0_1px_3px_rgba(18,18,21,0.04)]"
             >
-              <div className="flex items-center justify-between gap-3">
-                <h2 className="font-serif text-xl font-semibold text-[#121215]">
-                  Préparer une campagne
-                </h2>
-                <Link
-                  href="/campaigns"
-                  className="shrink-0 whitespace-nowrap text-xs font-semibold text-[#B10036] hover:underline"
-                >
-                  Ouvrir l&apos;outil
-                </Link>
-              </div>
-              <p className="mt-1 text-xs text-[#6B7280]">
-                Choisissez qui vous voulez recontacter en premier
-              </p>
+              <div className="flex flex-col gap-4 border-b border-[#E5E7EB] pb-4">
+                <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+                  <div>
+                    <h2 className="font-serif text-xl font-semibold text-[#121215]">
+                      Listes des joueurs
+                    </h2>
+                    <p className="text-xs text-[#6B7280]">
+                      {category === "at_risk" &&
+                        "Tous les joueurs contactables qui montrent des signes de départ."}
+                      {category === "urgent" &&
+                        "Les joueurs à recontacter immédiatement (risque critique, hors profils bloqués)."}
+                      {category === "never_contact" &&
+                        "Joueurs protégés (Jeu Responsable) : envoi de SMS et promos strictement interdit."}
+                    </p>
+                  </div>
 
-              <div className="mt-4 grid grid-cols-2 gap-3">
-                <button
-                  type="button"
-                  onClick={() => setQuickFocus("Critique")}
-                  className={`cursor-pointer rounded-xl border p-3.5 text-left transition-all ${
-                    quickFocus === "Critique"
-                      ? "border-[#B10036] bg-[#B10036]/[0.06]"
-                      : "border-[#E5E7EB] bg-[#F9FAFB] hover:border-[#D1D5DB]"
-                  }`}
-                >
-                  <p className="text-[11px] font-semibold text-[#B10036]">
-                    Départs urgents
-                  </p>
-                  <p className="mt-1 font-serif text-xl font-semibold text-[#121215] tabular-nums">
-                    {formatCount(criticalCount)}
-                  </p>
-                  <p className="text-[11px] text-[#6B7280]">Priorité haute</p>
-                </button>
-
-                <button
-                  type="button"
-                  onClick={() => setQuickFocus("Modéré")}
-                  className={`cursor-pointer rounded-xl border p-3.5 text-left transition-all ${
-                    quickFocus === "Modéré"
-                      ? "border-amber-500 bg-amber-50"
-                      : "border-[#E5E7EB] bg-[#F9FAFB] hover:border-[#D1D5DB]"
-                  }`}
-                >
-                  <p className="text-[11px] font-semibold text-amber-700">
-                    À surveiller
-                  </p>
-                  <p className="mt-1 font-serif text-xl font-semibold text-[#121215] tabular-nums">
-                    {formatCount(moderateCount)}
-                  </p>
-                  <p className="text-[11px] text-[#6B7280]">Prévention douce</p>
-                </button>
-              </div>
-
-              <div className="mt-4">
-                <label
-                  htmlFor="persona-filter"
-                  className="mb-1.5 block text-xs font-semibold text-[#1F2937]"
-                >
-                  Groupe de joueurs
-                </label>
-                <select
-                  id="persona-filter"
-                  value={selectedPersona}
-                  onChange={(e) => void handlePersonaChange(e.target.value)}
-                  className="w-full rounded-xl border border-[#D1D5DB] bg-white px-3.5 py-2.5 text-xs sm:text-sm text-[#121215] shadow-[0_1px_2px_rgba(18,18,21,0.04)] focus:border-[#B10036] focus:outline-none focus:ring-2 focus:ring-[#B10036]/12"
-                >
-                  <option value="">Tous les profils</option>
-                  {personas.map((p) => (
-                    <option key={p.persona} value={p.persona}>
-                      {p.persona}
-                    </option>
-                  ))}
-                </select>
-              </div>
-
-              <div className="mt-4 flex items-center justify-between rounded-xl border border-[#E5E7EB] bg-[#F9FAFB] px-3.5 py-3">
-                <span className="flex items-center gap-2 text-xs text-[#4B5563]">
-                  <UserCheck className="h-4 w-4 text-emerald-600" />
-                  Personnes prêtes à recevoir un SMS
-                </span>
-                <span className="text-sm font-semibold text-[#121215] tabular-nums">
-                  {formatCount(campaignEstimatedTargets)}
-                </span>
-              </div>
-
-              <Link
-                href={`/campaigns?risk=${encodeURIComponent(quickFocus)}${
-                  selectedPersona
-                    ? `&persona=${encodeURIComponent(selectedPersona)}`
-                    : ""
-                }`}
-                className="mt-4 flex w-full items-center justify-center gap-2 rounded-xl bg-[#B10036] px-4 py-3 text-sm font-semibold text-white shadow-[0_8px_20px_-8px_rgba(177,0,54,0.65)] transition-colors hover:bg-[#8E002B]"
-              >
-                <Sparkles className="h-4 w-4" />
-                <span>Créer les SMS avec l&apos;IA</span>
-                <ArrowRight className="h-4 w-4" />
-              </Link>
-            </section>
-
-            {/* 5. Joueurs à contacter en priorité */}
-            <section
-              aria-label="Joueurs à contacter en priorité"
-              className="rounded-2xl border border-[#E5E7EB] bg-white p-5 sm:p-6 shadow-[0_1px_3px_rgba(18,18,21,0.04)]"
-            >
-              <div className="mb-4 flex items-center justify-between gap-2">
-                <div>
-                  <h2 className="font-serif text-xl font-semibold text-[#121215]">
-                    Joueurs à contacter
-                  </h2>
-                  <p className="text-xs text-[#6B7280]">
-                    {selectedPersona
-                      ? selectedPersona
-                      : "Les plus susceptibles de partir"}
-                  </p>
+                  {/* Filtre par groupe */}
+                  <select
+                    aria-label="Filtrer par groupe de joueurs"
+                    value={selectedPersona}
+                    onChange={(e) =>
+                      void applyListFilter({
+                        cat: category,
+                        persona: e.target.value,
+                        offset: 0,
+                      })
+                    }
+                    className="rounded-xl border border-[#D1D5DB] bg-white px-3 py-2 text-xs font-medium text-[#121215] focus:border-[#B10036] focus:outline-none"
+                  >
+                    <option value="">Tous les profils</option>
+                    {personas.map((p) => (
+                      <option key={p.persona} value={p.persona}>
+                        {p.persona}
+                      </option>
+                    ))}
+                  </select>
                 </div>
-                {selectedPersona && (
+
+                {/* 3 Onglets catégories */}
+                <div className="flex flex-wrap gap-2">
                   <button
                     type="button"
-                    onClick={() => void handlePersonaChange("")}
-                    className="shrink-0 whitespace-nowrap text-xs font-semibold text-[#B10036] hover:underline"
+                    onClick={() =>
+                      void applyListFilter({
+                        cat: "at_risk",
+                        persona: selectedPersona,
+                        offset: 0,
+                      })
+                    }
+                    className={`inline-flex cursor-pointer items-center gap-2 rounded-xl px-3.5 py-2 text-xs font-semibold transition-colors ${
+                      category === "at_risk"
+                        ? "bg-[#121215] text-white"
+                        : "border border-[#E5E7EB] bg-[#F9FAFB] text-[#374151] hover:bg-[#F3F4F6]"
+                    }`}
                   >
-                    Tout voir
+                    <span>Risquent de partir</span>
+                    <span
+                      className={`rounded-full px-2 py-0.5 text-[11px] tabular-nums ${
+                        category === "at_risk"
+                          ? "bg-white/15 text-white"
+                          : "bg-white text-[#121215]"
+                      }`}
+                    >
+                      {formatCount(categoryCounts.atRisk)}
+                    </span>
                   </button>
-                )}
+
+                  <button
+                    type="button"
+                    onClick={() =>
+                      void applyListFilter({
+                        cat: "urgent",
+                        persona: selectedPersona,
+                        offset: 0,
+                      })
+                    }
+                    className={`inline-flex cursor-pointer items-center gap-2 rounded-xl px-3.5 py-2 text-xs font-semibold transition-colors ${
+                      category === "urgent"
+                        ? "bg-[#B10036] text-white"
+                        : "border border-[#E5E7EB] bg-[#F9FAFB] text-[#374151] hover:bg-[#F3F4F6]"
+                    }`}
+                  >
+                    <span>Départs urgents</span>
+                    <span
+                      className={`rounded-full px-2 py-0.5 text-[11px] tabular-nums ${
+                        category === "urgent"
+                          ? "bg-white/20 text-white"
+                          : "bg-white text-[#B10036]"
+                      }`}
+                    >
+                      {formatCount(categoryCounts.urgent)}
+                    </span>
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={() =>
+                      void applyListFilter({
+                        cat: "never_contact",
+                        persona: selectedPersona,
+                        offset: 0,
+                      })
+                    }
+                    className={`inline-flex cursor-pointer items-center gap-2 rounded-xl px-3.5 py-2 text-xs font-semibold transition-colors ${
+                      category === "never_contact"
+                        ? "bg-[#121215] text-white"
+                        : "border border-[#E5E7EB] bg-[#F9FAFB] text-[#374151] hover:bg-[#F3F4F6]"
+                    }`}
+                  >
+                    <Ban className="h-3.5 w-3.5" />
+                    <span>À ne jamais contacter</span>
+                    <span
+                      className={`rounded-full px-2 py-0.5 text-[11px] tabular-nums ${
+                        category === "never_contact"
+                          ? "bg-white/15 text-white"
+                          : "bg-white text-[#374151]"
+                      }`}
+                    >
+                      {formatCount(categoryCounts.neverContact)}
+                    </span>
+                  </button>
+                </div>
               </div>
 
+              {/* Tableau propre adapté à la catégorie choisie */}
               {targetsLoading ? (
-                <div className="space-y-3">
-                  <div className="h-14 animate-pulse rounded-xl bg-[#F3F4F6]" />
-                  <div className="h-14 animate-pulse rounded-xl bg-[#F3F4F6]" />
-                  <div className="h-14 animate-pulse rounded-xl bg-[#F3F4F6]" />
+                <div className="mt-4 space-y-2.5">
+                  <div className="h-12 animate-pulse rounded-xl bg-[#F3F4F6]" />
+                  <div className="h-12 animate-pulse rounded-xl bg-[#F3F4F6]" />
+                  <div className="h-12 animate-pulse rounded-xl bg-[#F3F4F6]" />
+                  <div className="h-12 animate-pulse rounded-xl bg-[#F3F4F6]" />
                 </div>
-              ) : filteredTargets.length === 0 ? (
-                <p className="rounded-xl border border-[#E5E7EB] bg-[#F9FAFB] p-4 text-center text-xs text-[#6B7280]">
-                  Aucun joueur ne correspond à cette recherche.
+              ) : targets.length === 0 ? (
+                <p className="mt-6 rounded-xl border border-[#E5E7EB] bg-[#F9FAFB] p-6 text-center text-xs text-[#6B7280]">
+                  Aucun joueur trouvé dans cette catégorie.
                 </p>
               ) : (
-                <ul className="space-y-2.5">
-                  {filteredTargets.map((player) => {
-                    const isUrgent = player.risk_level === "Critique";
-                    const mainReason =
-                      player.top_reasons?.[0] || "Baisse d'activité récente";
-                    return (
-                      <li
-                        key={player.player_ref}
-                        className="flex items-center justify-between gap-3 rounded-xl border border-[#E5E7EB] bg-[#FCFBFA] px-3.5 py-3"
-                      >
-                        <div className="flex min-w-0 items-center gap-3">
-                          <span
-                            aria-hidden="true"
-                            className={`flex h-8 w-8 shrink-0 items-center justify-center rounded-full text-xs font-bold ${
-                              isUrgent
-                                ? "bg-[#B10036]/10 text-[#B10036]"
-                                : "bg-amber-100 text-amber-800"
-                            }`}
+                <div className="mt-4 overflow-x-auto">
+                  <table className="w-full min-w-[580px] border-collapse text-left text-xs sm:text-[13px]">
+                    <thead>
+                      <tr className="border-b border-[#E5E7EB] text-[11px] font-semibold uppercase tracking-wide text-[#6B7280]">
+                        <th className="py-2.5 pr-4">Joueur &amp; profil</th>
+                        <th className="py-2.5 px-3">
+                          {category === "never_contact"
+                            ? "Règle d'envoi"
+                            : "Niveau & risque"}
+                        </th>
+                        <th className="py-2.5 px-3">
+                          {category === "at_risk"
+                            ? "Absence"
+                            : "Absence & paiements"}
+                        </th>
+                        <th className="py-2.5 pl-3">
+                          {category === "never_contact"
+                            ? "Motif d'exclusion"
+                            : category === "urgent"
+                              ? "Raisons détectées"
+                              : "Raison principale"}
+                        </th>
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-[#F3F4F6]">
+                      {targets.map((player) => {
+                        const isCrit = player.risk_level === "Critique";
+                        return (
+                          <tr
+                            key={player.player_ref}
+                            className="hover:bg-[#FCFBFA]"
                           >
-                            !
-                          </span>
-                          <div className="min-w-0">
-                            <p className="truncate text-xs sm:text-sm font-semibold text-[#121215]">
-                              {player.player_ref}
-                            </p>
-                            <p className="truncate text-[11px] text-[#6B7280]">
-                              {mainReason}
-                            </p>
-                          </div>
-                        </div>
+                            <td className="py-3 pr-4">
+                              <p className="font-semibold text-[#121215]">
+                                {player.player_ref}
+                              </p>
+                              <p className="text-[11px] text-[#6B7280]">
+                                {player.persona}
+                              </p>
+                            </td>
 
-                        <div className="shrink-0 text-right">
-                          <p
-                            className={`text-xs sm:text-sm font-semibold tabular-nums ${
-                              isUrgent ? "text-[#B10036]" : "text-amber-700"
-                            }`}
-                          >
-                            {player.churn_risk_pct.toFixed(1).replace(".", ",")} %
-                          </p>
-                          <p className="text-[11px] text-[#6B7280]">
-                            {Math.round(player.days_since_last_activity)} j
-                            d&apos;absence
-                          </p>
-                        </div>
-                      </li>
-                    );
-                  })}
-                </ul>
+                            <td className="py-3 px-3 whitespace-nowrap">
+                              {category === "never_contact" ? (
+                                <span className="inline-flex items-center gap-1 rounded-full bg-[#121215] px-2.5 py-1 text-[11px] font-semibold text-white">
+                                  <Ban className="h-3 w-3 text-[#FB7185]" />
+                                  Ne jamais contacter
+                                </span>
+                              ) : (
+                                <span
+                                  className={`inline-flex items-center gap-1.5 rounded-full px-2.5 py-1 text-[11px] font-semibold tabular-nums ${
+                                    isCrit
+                                      ? "bg-[#B10036]/10 text-[#B10036]"
+                                      : "bg-amber-100 text-amber-800"
+                                  }`}
+                                >
+                                  {player.risk_level} ·{" "}
+                                  {player.churn_risk_pct
+                                    .toFixed(1)
+                                    .replace(".", ",")}{" "}
+                                  %
+                                </span>
+                              )}
+                            </td>
+
+                            <td className="py-3 px-3 whitespace-nowrap text-xs text-[#374151]">
+                              <p className="font-medium tabular-nums">
+                                {Math.round(player.days_since_last_activity)} j
+                                sans pari
+                              </p>
+                              {category !== "at_risk" && (
+                                <p className="text-[11px] text-[#6B7280]">
+                                  {player.payment_failures} échec(s) ·{" "}
+                                  {player.payment_method}
+                                </p>
+                              )}
+                            </td>
+
+                            <td className="py-3 pl-3 text-xs text-[#4B5563]">
+                              {category === "never_contact" ? (
+                                <span>
+                                  Protection Jeu Responsable (envoi bloqué)
+                                </span>
+                              ) : category === "urgent" ? (
+                                <span>
+                                  {(player.top_reasons || [])
+                                    .slice(0, 2)
+                                    .join(" · ") || "Baisse d'activité marquée"}
+                                </span>
+                              ) : (
+                                <span>
+                                  {player.top_reasons?.[0] ||
+                                    "Baisse d'activité récente"}
+                                </span>
+                              )}
+                            </td>
+                          </tr>
+                        );
+                      })}
+                    </tbody>
+                  </table>
+                </div>
+              )}
+
+              {/* Pagination */}
+              {totalMatching > 0 && (
+                <div className="mt-5 flex flex-wrap items-center justify-between gap-3 border-t border-[#E5E7EB] pt-4 text-xs text-[#6B7280]">
+                  <span>
+                    Affichage{" "}
+                    <strong className="text-[#121215]">
+                      {formatCount(startIndex)}–{formatCount(endIndex)}
+                    </strong>{" "}
+                    sur{" "}
+                    <strong className="text-[#121215]">
+                      {formatCount(totalMatching)}
+                    </strong>
+                  </span>
+                  <div className="flex items-center gap-2">
+                    <button
+                      type="button"
+                      disabled={!canPrev || targetsLoading}
+                      onClick={() =>
+                        void applyListFilter({
+                          cat: category,
+                          persona: selectedPersona,
+                          offset: Math.max(0, pageOffset - PAGE_SIZE),
+                        })
+                      }
+                      className="inline-flex cursor-pointer items-center gap-1 rounded-lg border border-[#D1D5DB] bg-white px-3 py-1.5 font-medium text-[#121215] hover:bg-[#F9FAFB] disabled:cursor-not-allowed disabled:opacity-45"
+                    >
+                      <ChevronLeft className="h-3.5 w-3.5" />
+                      Précédent
+                    </button>
+                    <button
+                      type="button"
+                      disabled={!canNext || targetsLoading}
+                      onClick={() =>
+                        void applyListFilter({
+                          cat: category,
+                          persona: selectedPersona,
+                          offset: pageOffset + PAGE_SIZE,
+                        })
+                      }
+                      className="inline-flex cursor-pointer items-center gap-1 rounded-lg border border-[#D1D5DB] bg-white px-3 py-1.5 font-medium text-[#121215] hover:bg-[#F9FAFB] disabled:cursor-not-allowed disabled:opacity-45"
+                    >
+                      Suivant
+                      <ChevronRight className="h-3.5 w-3.5" />
+                    </button>
+                  </div>
+                </div>
               )}
             </section>
+
+            {/* DROITE : Préparer une campagne */}
+            <aside className="xl:col-span-4">
+              <section
+                aria-label="Préparer une campagne SMS"
+                className="rounded-2xl border border-[#E5E7EB] bg-white p-5 sm:p-6 shadow-[0_1px_3px_rgba(18,18,21,0.04)]"
+              >
+                <div className="flex items-center justify-between gap-3">
+                  <h2 className="font-serif text-xl font-semibold text-[#121215]">
+                    Préparer une campagne
+                  </h2>
+                  <Link
+                    href="/campaigns"
+                    className="shrink-0 whitespace-nowrap text-xs font-semibold text-[#B10036] hover:underline"
+                  >
+                    Ouvrir l&apos;outil
+                  </Link>
+                </div>
+                <p className="mt-1 text-xs text-[#6B7280]">
+                  Choisissez qui vous voulez recontacter en premier
+                </p>
+
+                <div className="mt-4 grid grid-cols-2 gap-3">
+                  <button
+                    type="button"
+                    onClick={() => setQuickFocus("Critique")}
+                    className={`cursor-pointer rounded-xl border p-3.5 text-left transition-all ${
+                      quickFocus === "Critique"
+                        ? "border-[#B10036] bg-[#B10036]/[0.06]"
+                        : "border-[#E5E7EB] bg-[#F9FAFB] hover:border-[#D1D5DB]"
+                    }`}
+                  >
+                    <p className="text-[11px] font-semibold text-[#B10036]">
+                      Départs urgents
+                    </p>
+                    <p className="mt-1 font-serif text-xl font-semibold text-[#121215] tabular-nums">
+                      {formatCount(categoryCounts.urgent)}
+                    </p>
+                    <p className="text-[11px] text-[#6B7280]">Priorité haute</p>
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={() => setQuickFocus("Modéré")}
+                    className={`cursor-pointer rounded-xl border p-3.5 text-left transition-all ${
+                      quickFocus === "Modéré"
+                        ? "border-amber-500 bg-amber-50"
+                        : "border-[#E5E7EB] bg-[#F9FAFB] hover:border-[#D1D5DB]"
+                    }`}
+                  >
+                    <p className="text-[11px] font-semibold text-amber-700">
+                      À surveiller
+                    </p>
+                    <p className="mt-1 font-serif text-xl font-semibold text-[#121215] tabular-nums">
+                      {formatCount(
+                        Math.max(0, categoryCounts.atRisk - categoryCounts.urgent)
+                      )}
+                    </p>
+                    <p className="text-[11px] text-[#6B7280]">
+                      Prévention douce
+                    </p>
+                  </button>
+                </div>
+
+                <div className="mt-4">
+                  <label
+                    htmlFor="campaign-persona"
+                    className="mb-1.5 block text-xs font-semibold text-[#1F2937]"
+                  >
+                    Groupe de joueurs
+                  </label>
+                  <select
+                    id="campaign-persona"
+                    value={campaignPersona}
+                    onChange={(e) => setCampaignPersona(e.target.value)}
+                    className="w-full rounded-xl border border-[#D1D5DB] bg-white px-3.5 py-2.5 text-xs sm:text-sm text-[#121215] shadow-[0_1px_2px_rgba(18,18,21,0.04)] focus:border-[#B10036] focus:outline-none focus:ring-2 focus:ring-[#B10036]/12"
+                  >
+                    <option value="">Tous les profils</option>
+                    {personas.map((p) => (
+                      <option key={p.persona} value={p.persona}>
+                        {p.persona}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+
+                <div className="mt-4 flex items-center justify-between rounded-xl border border-[#E5E7EB] bg-[#F9FAFB] px-3.5 py-3">
+                  <span className="flex items-center gap-2 text-xs text-[#4B5563]">
+                    <UserCheck className="h-4 w-4 text-emerald-600" />
+                    Personnes prêtes à recevoir un SMS
+                  </span>
+                  <span className="text-sm font-semibold text-[#121215] tabular-nums">
+                    {formatCount(campaignEstimatedTargets)}
+                  </span>
+                </div>
+
+                <p className="mt-3 text-[11px] leading-relaxed text-[#6B7280]">
+                  Les{" "}
+                  <strong className="text-[#121215]">
+                    {formatCount(categoryCounts.neverContact)}
+                  </strong>{" "}
+                  joueurs de la liste &laquo;À ne jamais contacter&raquo; sont
+                  automatiquement retirés.
+                </p>
+
+                <Link
+                  href={`/campaigns?risk=${encodeURIComponent(quickFocus)}${
+                    campaignPersona
+                      ? `&persona=${encodeURIComponent(campaignPersona)}`
+                      : ""
+                  }`}
+                  className="mt-4 flex w-full items-center justify-center gap-2 rounded-xl bg-[#B10036] px-4 py-3 text-sm font-semibold text-white shadow-[0_8px_20px_-8px_rgba(177,0,54,0.65)] transition-colors hover:bg-[#8E002B]"
+                >
+                  <Sparkles className="h-4 w-4" />
+                  <span>Créer les SMS avec l&apos;IA</span>
+                  <ArrowRight className="h-4 w-4" />
+                </Link>
+              </section>
+            </aside>
           </div>
-        </div>
+        </>
       )}
     </AppShell>
   );

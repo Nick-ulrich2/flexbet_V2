@@ -9,7 +9,6 @@ import {
   LogOut,
   Mail,
   Menu,
-  Search,
   Sparkles,
   Trophy,
   X,
@@ -23,9 +22,6 @@ interface AppShellProps {
   tenant: Tenant;
   user: AuthUser;
   token: string;
-  searchValue?: string;
-  onSearchChange?: (value: string) => void;
-  searchPlaceholder?: string;
   children: React.ReactNode;
 }
 
@@ -37,16 +33,13 @@ const NAV_ITEMS = [
 ];
 
 /**
- * Cadre Option A : sidebar sombre (rappel du visuel gauche /login)
- * et zone de travail claire éditoriale (#FCFBFA + Playfair Display + #B10036).
+ * Cadre Option A : sidebar sombre à gauche + zone principale claire (#FCFBFA).
+ * Pas de barre supérieure sur ordinateur (seulement un bouton menu compact sur mobile).
  */
 export function AppShell({
   tenant,
   user,
   token,
-  searchValue = "",
-  onSearchChange,
-  searchPlaceholder = "Rechercher un joueur ou un motif...",
   children,
 }: AppShellProps) {
   const pathname = usePathname();
@@ -75,7 +68,6 @@ export function AppShell({
   const sidebarContent = (
     <div className="flex h-full flex-col justify-between bg-[#0B0A0E] px-4 py-6 text-[#E5E7EB]">
       <div>
-        {/* Logo maison mère FlexBet sur carte claire + badge marque active */}
         <div className="px-2">
           <Link
             href="/dashboard"
@@ -102,7 +94,6 @@ export function AppShell({
           </div>
         </div>
 
-        {/* Menu principal */}
         <nav aria-label="Navigation principale" className="mt-7 space-y-1.5">
           {NAV_ITEMS.map((item) => {
             const Icon = item.icon;
@@ -138,7 +129,6 @@ export function AppShell({
         </nav>
       </div>
 
-      {/* Profil utilisateur & Déconnexion */}
       <div className="space-y-3 border-t border-white/[0.08] pt-4">
         <div className="flex items-center gap-3 rounded-xl px-2 py-1.5">
           <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-[#B10036]/25 text-xs font-semibold text-[#FDA4AF] ring-1 ring-[#B10036]/45">
@@ -193,56 +183,20 @@ export function AppShell({
         </div>
       )}
 
-      {/* Colonne principale claire éditoriale */}
+      {/* Colonne principale sans barre supérieure sur desktop */}
       <div className="flex min-w-0 flex-1 flex-col">
-        <header className="sticky top-0 z-20 flex h-16 items-center justify-between gap-4 border-b border-[#E5E7EB] bg-white/90 px-4 backdrop-blur-md sm:px-8">
-          <div className="flex flex-1 items-center gap-3">
-            <button
-              type="button"
-              onClick={() => setMobileOpen(true)}
-              aria-label="Ouvrir le menu"
-              className="inline-flex h-9 w-9 items-center justify-center rounded-xl border border-[#D1D5DB] bg-white text-[#121215] hover:bg-[#F9FAFB] lg:hidden"
-            >
-              <Menu className="h-4 w-4" />
-            </button>
-
-            {onSearchChange ? (
-              <div className="relative w-full max-w-md">
-                <Search
-                  aria-hidden="true"
-                  className="pointer-events-none absolute left-3.5 top-1/2 h-4 w-4 -translate-y-1/2 text-[#6B7280]"
-                />
-                <input
-                  type="search"
-                  value={searchValue}
-                  onChange={(e) => onSearchChange(e.target.value)}
-                  placeholder={searchPlaceholder}
-                  aria-label={searchPlaceholder}
-                  className="w-full rounded-xl border border-[#D1D5DB] bg-[#F9FAFB] py-2 pl-10 pr-4 text-xs sm:text-sm text-[#121215] placeholder:text-[#9CA3AF] focus:border-[#B10036] focus:bg-white focus:outline-none focus:ring-2 focus:ring-[#B10036]/12"
-                />
-              </div>
-            ) : (
-              <div className="text-xs font-medium text-[#6B7280]">
-                Espace de travail ·{" "}
-                <span className="font-semibold text-[#121215]">
-                  {tenant.name}
-                </span>
-              </div>
-            )}
-          </div>
-
-          <div className="flex items-center gap-3">
-            <span className="hidden sm:inline-flex items-center gap-2 rounded-full border border-[#E5E7EB] bg-[#F9FAFB] px-3 py-1 text-xs font-medium text-[#374151]">
-              <span
-                className="h-2 w-2 rounded-full"
-                style={{ backgroundColor: tenant.primary_color || "#B10036" }}
-              />
-              {tenant.name}
-            </span>
-            <div className="flex h-9 w-9 items-center justify-center rounded-full bg-[#121215] text-xs font-semibold text-white">
-              {initials || "FB"}
-            </div>
-          </div>
+        <header className="sticky top-0 z-20 flex h-14 items-center justify-between border-b border-[#E5E7EB] bg-white/95 px-4 backdrop-blur-md lg:hidden">
+          <button
+            type="button"
+            onClick={() => setMobileOpen(true)}
+            aria-label="Ouvrir le menu"
+            className="inline-flex h-9 w-9 items-center justify-center rounded-xl border border-[#D1D5DB] bg-white text-[#121215]"
+          >
+            <Menu className="h-4 w-4" />
+          </button>
+          <span className="text-xs font-semibold text-[#121215]">
+            {tenant.name}
+          </span>
         </header>
 
         <main className="flex-1 px-4 py-6 sm:px-8 sm:py-8">{children}</main>
