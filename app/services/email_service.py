@@ -44,8 +44,13 @@ def _resolve_tenant(conn, tenant_slug: str) -> dict[str, Any]:
     return dict(row)
 
 
-def list_email_schedules(db_target: str | Path, tenant_slug: str) -> dict[str, Any]:
+def list_email_schedules(
+    db_target: str | Path,
+    tenant_slug: str,
+    settings: Settings | None = None,
+) -> dict[str, Any]:
     """Liste les planifications d'envoi email configurées pour une marque."""
+    cfg = settings or get_settings()
     with get_connection(db_target) as conn:
         tenant = _resolve_tenant(conn, tenant_slug)
         rows = conn.execute(
@@ -61,6 +66,7 @@ def list_email_schedules(db_target: str | Path, tenant_slug: str) -> dict[str, A
 
     return {
         "tenant_slug": tenant["slug"],
+        "smtp_configured": bool(cfg.smtp_host and cfg.smtp_user),
         "schedules": [
             {
                 "schedule_id": r["id"],
@@ -75,6 +81,28 @@ def list_email_schedules(db_target: str | Path, tenant_slug: str) -> dict[str, A
             for r in rows
         ],
     }
+
+
+def delete_email_schedule(
+    db_target: str | Path,
+    tenant_slug: str,
+    schedule_id: str,
+) -> dict[str, Any]:
+    """Supprime une planification e-mail appartenant à la marque active."""
+    with get_connection(db_target) as conn:
+        tenant = _resolve_tenant(conn, tenant_slug)
+        row = conn.execute(
+            "SELECT id FROM email_schedules WHERE id = ? AND tenant_id = ?",
+            (schedule_id, tenant["id"]),
+        ).fetchone()
+        if row is None:
+            raise CollectorError(f"Planification introuvable : {schedule_id}", status_code=404)
+        conn.execute(
+            "DELETE FROM email_schedules WHERE id = ? AND tenant_id = ?",
+            (schedule_id, tenant["id"]),
+        )
+        conn.commit()
+    return {"status": "deleted", "schedule_id": schedule_id, "tenant_slug": tenant["slug"]}
 
 
 def create_email_schedule(

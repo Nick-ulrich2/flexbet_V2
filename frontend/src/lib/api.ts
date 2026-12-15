@@ -1,9 +1,16 @@
 import type {
+  CampaignGenerateResponse,
+  CampaignListResponse,
   ChurnSummary,
   ChurnTargetsResponse,
   ChurnTrainResponse,
+  EmailScheduleItem,
+  EmailSchedulesResponse,
+  EmailSendNowResponse,
   LoginResponse,
+  MarketSnapshotResponse,
   PlayersImportResponse,
+  ScrapeResultResponse,
   Tenant,
   WorkspaceContext,
 } from "./types";
@@ -148,6 +155,7 @@ export async function fetchChurnTargets(
     onlyRg?: boolean;
     riskLevel?: string;
     persona?: string;
+    search?: string;
     limit?: number;
     offset?: number;
   } = {}
@@ -164,6 +172,9 @@ export async function fetchChurnTargets(
   }
   if (options.persona) {
     params.set("persona", options.persona);
+  }
+  if (options.search && options.search.trim()) {
+    params.set("search", options.search.trim());
   }
   params.set("limit", String(options.limit ?? 50));
   if (options.offset) {
@@ -209,6 +220,191 @@ export async function importPlayersCsv(
         Authorization: `Bearer ${token}`,
       },
       body: JSON.stringify({ csv_content: csvContent }),
+    }
+  );
+}
+
+export async function fetchMarketSnapshot(
+  slug: string,
+  token: string,
+  limit = 250
+): Promise<MarketSnapshotResponse> {
+  return apiRequest<MarketSnapshotResponse>(
+    `/api/v1/workspace/${encodeURIComponent(slug)}/market?limit=${limit}`,
+    {
+      method: "GET",
+      headers: {
+        Authorization: `Bearer ${token}`,
+      },
+    }
+  );
+}
+
+export async function refreshSportsFeed(
+  slug: string,
+  token: string,
+  mode: "fast" | "full" = "full"
+): Promise<ScrapeResultResponse> {
+  return apiRequest<ScrapeResultResponse>(
+    `/api/v1/workspace/${encodeURIComponent(slug)}/scrape?mode=${mode}`,
+    {
+      method: "POST",
+      headers: {
+        Authorization: `Bearer ${token}`,
+      },
+    }
+  );
+}
+
+export async function fetchCampaigns(
+  slug: string,
+  token: string
+): Promise<CampaignListResponse> {
+  return apiRequest<CampaignListResponse>(
+    `/api/v1/workspace/${encodeURIComponent(slug)}/campaigns`,
+    {
+      method: "GET",
+      headers: {
+        Authorization: `Bearer ${token}`,
+      },
+    }
+  );
+}
+
+export async function generateCampaign(
+  slug: string,
+  token: string,
+  payload: {
+    target_persona: string;
+    lever: string;
+    promo_note?: string;
+    use_prod_fallback?: boolean;
+  }
+): Promise<CampaignGenerateResponse> {
+  return apiRequest<CampaignGenerateResponse>(
+    `/api/v1/workspace/${encodeURIComponent(slug)}/campaigns/generate`,
+    {
+      method: "POST",
+      headers: {
+        Authorization: `Bearer ${token}`,
+      },
+      body: JSON.stringify(payload),
+    }
+  );
+}
+
+export async function downloadCampaignExport(
+  slug: string,
+  token: string,
+  campaignId: string,
+  kind: "pdf" | "excel"
+): Promise<string> {
+  const url = `${API_BASE_URL}/api/v1/workspace/${encodeURIComponent(slug)}/campaigns/${encodeURIComponent(campaignId)}/${kind}`;
+  let response: Response;
+  try {
+    response = await fetch(url, {
+      method: "GET",
+      headers: {
+        Authorization: `Bearer ${token}`,
+      },
+    });
+  } catch {
+    throw new ApiError(
+      "Impossible de joindre le serveur API pour le téléchargement.",
+      0
+    );
+  }
+
+  if (!response.ok) {
+    throw new ApiError(
+      `Échec du téléchargement ${kind.toUpperCase()} (${response.status}).`,
+      response.status
+    );
+  }
+
+  const blob = await response.blob();
+  const ext = kind === "pdf" ? "pdf" : "xlsx";
+  const filename = `${slug}_${campaignId}.${ext}`;
+  const blobUrl = window.URL.createObjectURL(blob);
+  const link = document.createElement("a");
+  link.href = blobUrl;
+  link.download = filename;
+  document.body.appendChild(link);
+  link.click();
+  link.remove();
+  window.URL.revokeObjectURL(blobUrl);
+  return filename;
+}
+
+export async function fetchEmailSchedules(
+  slug: string,
+  token: string
+): Promise<EmailSchedulesResponse> {
+  return apiRequest<EmailSchedulesResponse>(
+    `/api/v1/workspace/${encodeURIComponent(slug)}/email-schedules`,
+    {
+      method: "GET",
+      headers: {
+        Authorization: `Bearer ${token}`,
+      },
+    }
+  );
+}
+
+export async function createEmailSchedule(
+  slug: string,
+  token: string,
+  payload: {
+    recipient_email: string;
+    frequency: "daily" | "weekly" | "monthly";
+    include_pdf: boolean;
+    include_excel: boolean;
+  }
+): Promise<EmailScheduleItem> {
+  return apiRequest<EmailScheduleItem>(
+    `/api/v1/workspace/${encodeURIComponent(slug)}/email-schedules`,
+    {
+      method: "POST",
+      headers: {
+        Authorization: `Bearer ${token}`,
+      },
+      body: JSON.stringify(payload),
+    }
+  );
+}
+
+export async function deleteEmailSchedule(
+  slug: string,
+  token: string,
+  scheduleId: string
+): Promise<void> {
+  await apiRequest<{ status: string }>(
+    `/api/v1/workspace/${encodeURIComponent(slug)}/email-schedules/${encodeURIComponent(scheduleId)}`,
+    {
+      method: "DELETE",
+      headers: {
+        Authorization: `Bearer ${token}`,
+      },
+    }
+  );
+}
+
+export async function sendCampaignEmailNow(
+  slug: string,
+  token: string,
+  payload: {
+    recipient_email?: string;
+    campaign_id?: string;
+  }
+): Promise<EmailSendNowResponse> {
+  return apiRequest<EmailSendNowResponse>(
+    `/api/v1/workspace/${encodeURIComponent(slug)}/email-schedules/send-now`,
+    {
+      method: "POST",
+      headers: {
+        Authorization: `Bearer ${token}`,
+      },
+      body: JSON.stringify(payload),
     }
   );
 }

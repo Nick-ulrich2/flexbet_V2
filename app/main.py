@@ -40,6 +40,7 @@ from app.services.collector_service import (
 )
 from app.services.email_service import (
     create_email_schedule,
+    delete_email_schedule,
     list_email_schedules,
     run_due_email_schedules,
     send_tenant_campaign_email,
@@ -333,6 +334,7 @@ def create_app(
         only_rg: bool = Query(default=False),
         risk_level: str | None = Query(default=None),
         persona: str | None = Query(default=None),
+        search: str | None = Query(default=None),
         limit: int = Query(default=50, ge=1, le=200),
         offset: int = Query(default=0, ge=0),
         authorization: str | None = Header(default=None),
@@ -345,6 +347,7 @@ def create_app(
             only_rg=only_rg,
             risk_level=risk_level,
             persona=persona,
+            search=search,
             limit=limit,
             offset=offset,
         )
@@ -434,7 +437,7 @@ def create_app(
         authorization: str | None = Header(default=None),
     ) -> dict[str, Any]:
         clean_slug, _payload, _user_out = _authorize_workspace(slug, authorization)
-        return list_email_schedules(active_db_url, clean_slug)
+        return list_email_schedules(active_db_url, clean_slug, settings=settings)
 
     @fastapi_app.post("/api/v1/workspace/{slug}/email-schedules", status_code=201, tags=["Emails"])
     def workspace_email_schedules_create(
@@ -444,6 +447,15 @@ def create_app(
     ) -> dict[str, Any]:
         clean_slug, _payload, _user_out = _authorize_workspace(slug, authorization)
         return create_email_schedule(active_db_url, clean_slug, req)
+
+    @fastapi_app.delete("/api/v1/workspace/{slug}/email-schedules/{schedule_id}", tags=["Emails"])
+    def workspace_email_schedules_delete(
+        slug: str,
+        schedule_id: str,
+        authorization: str | None = Header(default=None),
+    ) -> dict[str, Any]:
+        clean_slug, _payload, _user_out = _authorize_workspace(slug, authorization)
+        return delete_email_schedule(active_db_url, clean_slug, schedule_id)
 
     @fastapi_app.post("/api/v1/workspace/{slug}/email-schedules/send-now", tags=["Emails"])
     def workspace_email_send_now(

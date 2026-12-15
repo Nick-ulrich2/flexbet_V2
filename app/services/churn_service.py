@@ -316,6 +316,7 @@ def list_churn_targets(
     only_rg: bool = False,
     risk_level: str | None = None,
     persona: str | None = None,
+    search: str | None = None,
     limit: int = 50,
     offset: int = 0,
 ) -> dict[str, Any]:
@@ -341,6 +342,12 @@ def list_churn_targets(
         if persona:
             clauses.append("persona = ?")
             params.append(persona.strip())
+        if search and search.strip():
+            like_term = f"%{search.strip().lower()}%"
+            clauses.append(
+                "(LOWER(player_ref) LIKE ? OR LOWER(persona) LIKE ? OR LOWER(top_reasons_json) LIKE ?)"
+            )
+            params.extend([like_term, like_term, like_term])
 
         where_sql = " AND ".join(clauses)
         safe_limit = max(1, min(int(limit), 200))

@@ -3,7 +3,7 @@
 import Image from "next/image";
 import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import {
   LayoutGrid,
   LogOut,
@@ -14,8 +14,8 @@ import {
   X,
 } from "lucide-react";
 
-import { logoutSession } from "@/lib/api";
-import { clearSession } from "@/lib/session";
+import { fetchTenants, logoutSession } from "@/lib/api";
+import { clearSession, readSession, saveSession } from "@/lib/session";
 import type { AuthUser, Tenant } from "@/lib/types";
 
 interface AppShellProps {
@@ -34,18 +34,47 @@ const NAV_ITEMS = [
 
 /**
  * Cadre Option A : sidebar sombre à gauche + zone principale claire (#FCFBFA).
- * Pas de barre supérieure sur ordinateur (seulement un bouton menu compact sur mobile).
+ * Inclut un sélecteur de marque pour l'administrateur groupe (group_admin).
  */
-export function AppShell({
-  tenant,
-  user,
-  token,
-  children,
-}: AppShellProps) {
+export function AppShell({ tenant, user, token, children }: AppShellProps) {
   const pathname = usePathname();
   const router = useRouter();
   const [mobileOpen, setMobileOpen] = useState(false);
   const [loggingOut, setLoggingOut] = useState(false);
+  const [availableTenants, setAvailableTenants] = useState<Tenant[]>([]);
+
+  const isGroupAdmin = user.role === "group_admin";
+
+  useEffect(() => {
+    if (!isGroupAdmin) return;
+    let cancelled = false;
+    async function loadBrands() {
+      try {
+        const list = await fetchTenants();
+        if (!cancelled) {
+          setAvailableTenants(list);
+        }
+      } catch {
+        // Fallback silently to the active tenant if /tenants fails.
+      }
+    }
+    void loadBrands();
+    return () => {
+      cancelled = true;
+    };
+  }, [isGroupAdmin]);
+
+  function handleBrandSwitch(nextSlug: string) {
+    const nextTenant = availableTenants.find((t) => t.slug === nextSlug);
+    const current = readSession();
+    if (!nextTenant || !current) return;
+    saveSession({
+      token: current.token,
+      user: { ...current.user, tenant_slug: nextTenant.slug },
+      tenant: nextTenant,
+    });
+    window.location.reload();
+  }
 
   const initials = (user.full_name || user.email || "FB")
     .split(/\s+/)
@@ -83,15 +112,42 @@ export function AppShell({
             />
           </Link>
 
-          <div className="mt-4 flex items-center gap-2 rounded-xl border border-white/[0.08] bg-white/[0.04] px-3 py-2 text-xs text-[#D1D5DB]">
-            <span
-              className="h-2.5 w-2.5 shrink-0 rounded-full"
-              style={{ backgroundColor: tenant.primary_color || "#B10036" }}
-            />
-            <span className="truncate font-medium text-white">
-              {tenant.name}
-            </span>
-          </div>
+          {isGroupAdmin && availableTenants.length > 1 ? (
+            <div className="mt-4">
+              <label
+                htmlFor="admin-brand-switch"
+                className="mb-1 block text-[10px] font-semibold uppercase tracking-wider text-[#9CA3AF]"
+              >
+                Plateforme active
+              </label>
+              <select
+                id="admin-brand-switch"
+                value={tenant.slug}
+                onChange={(e) => handleBrandSwitch(e.target.value)}
+                className="w-full cursor-pointer rounded-xl border border-white/[0.14] bg-white/[0.06] px-3 py-2 text-xs font-medium text-white focus:border-[#B10036] focus:outline-none"
+              >
+                {availableTenants.map((item) => (
+                  <option
+                    key={item.id}
+                    value={item.slug}
+                    className="bg-[#0B0A0E] text-white"
+                  >
+                    {item.name}
+                  </option>
+                ))}
+              </select>
+            </div>
+          ) : (
+            <div className="mt-4 flex items-center gap-2 rounded-xl border border-white/[0.08] bg-white/[0.04] px-3 py-2 text-xs text-[#D1D5DB]">
+              <span
+                className="h-2.5 w-2.5 shrink-0 rounded-full"
+                style={{ backgroundColor: tenant.primary_color || "#B10036" }}
+              />
+              <span className="truncate font-medium text-white">
+                {tenant.name}
+              </span>
+            </div>
+          )}
         </div>
 
         <nav aria-label="Navigation principale" className="mt-7 space-y-1.5">
@@ -157,12 +213,10 @@ export function AppShell({
 
   return (
     <div className="flex min-h-screen bg-[#FCFBFA] text-[#121215]">
-      {/* Sidebar sombre fixe sur desktop */}
       <aside className="hidden lg:block lg:w-64 lg:shrink-0 border-r border-[#1F2430]">
         <div className="sticky top-0 h-screen">{sidebarContent}</div>
       </aside>
 
-      {/* Tiroir mobile */}
       {mobileOpen && (
         <div className="fixed inset-0 z-50 flex lg:hidden">
           <div
@@ -183,7 +237,6 @@ export function AppShell({
         </div>
       )}
 
-      {/* Colonne principale sans barre supérieure sur desktop */}
       <div className="flex min-w-0 flex-1 flex-col">
         <header className="sticky top-0 z-20 flex h-14 items-center justify-between border-b border-[#E5E7EB] bg-white/95 px-4 backdrop-blur-md lg:hidden">
           <button

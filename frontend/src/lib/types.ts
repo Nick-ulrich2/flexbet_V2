@@ -115,3 +115,160 @@ export interface ChurnTrainResponse {
   metrics: Record<string, unknown>;
   trained_at_utc: string;
 }
+
+export interface MarketMatch {
+  external_match_id: string;
+  competition: string;
+  home_team: string;
+  away_team: string;
+  kickoff_at_utc: string | null;
+  match_status: string;
+  match_url: string;
+  odds: {
+    "1": number | null;
+    X: number | null;
+    "2": number | null;
+  };
+  pre_match_stats: Record<string, unknown>;
+}
+
+export interface MarketSnapshotResponse {
+  tenant_slug: string;
+  pagination: {
+    limit: number;
+    offset: number;
+  };
+  counts: {
+    matches: number;
+    promotions: number;
+    casino_games: number;
+  };
+  matches: MarketMatch[];
+}
+
+export interface ScrapeResultResponse {
+  tenant_slug: string;
+  mode: string;
+  saved_at_utc: string;
+  collected_counts: {
+    matches: number;
+    promotions: number;
+    casino_games: number;
+  };
+  odds_snapshots_inserted: number;
+  stored_counts: {
+    matches: number;
+    promotions: number;
+    casino_games: number;
+  };
+  errors: string[];
+}
+
+export interface MatchRecommendation {
+  match_label: string;
+  competition: string;
+  kickoff_time_utc: string;
+  suggested_odds_angle: string;
+  campaign_hook: string;
+}
+
+export interface SmsCampaignDraft {
+  sms_text: string;
+  promo_placeholder_note: string;
+  target_url: string;
+  featured_match: string;
+}
+
+export interface CampaignKPIs {
+  primary_metric: string;
+  target_horizon_days: number;
+  success_criteria: string[];
+}
+
+export interface MarketingBriefV2 {
+  brief_title: string;
+  brand_name: string;
+  target_segment: string;
+  eligible_critical_players: number;
+  responsible_gambling_excluded_count: number;
+  recommended_lever: string;
+  campaign_objective: string;
+  mechanics: string[];
+  local_payment_integration: string[];
+  operational_instructions: string[];
+  compliance_guardrails: string[];
+  featured_matches: MatchRecommendation[];
+  sms_draft: SmsCampaignDraft;
+  kpis: CampaignKPIs;
+}
+
+export interface CampaignGenerateResponse {
+  campaign_id: string;
+  tenant_slug: string;
+  brand_name: string;
+  model_used: string;
+  exported_targets_count: number;
+  pdf_path: string;
+  excel_path: string;
+  sms_meta: {
+    char_count: number;
+    segments_gsm7: number;
+    encoding: string;
+  };
+  kpi_meta: Record<string, unknown>;
+  brief: MarketingBriefV2;
+  created_at_utc: string;
+}
+
+export interface CampaignItem {
+  campaign_id: string;
+  title: string;
+  target_segment: string;
+  sms_text: string;
+  sms_target_url: string;
+  pdf_path: string;
+  excel_path: string;
+  exported_targets_count: number;
+  model_used: string;
+  brief: MarketingBriefV2;
+  kpi_meta: Record<string, unknown>;
+  created_at_utc: string;
+}
+
+export interface CampaignListResponse {
+  tenant_slug: string;
+  brand_name: string;
+  campaigns: CampaignItem[];
+}
+
+export interface EmailScheduleItem {
+  schedule_id: string;
+  recipient_email: string;
+  frequency: "daily" | "weekly" | "monthly";
+  include_pdf: boolean;
+  include_excel: boolean;
+  is_active: boolean;
+  last_sent_at_utc: string | null;
+  created_at_utc: string;
+}
+
+export interface EmailSchedulesResponse {
+  tenant_slug: string;
+  smtp_configured?: boolean;
+  schedules: EmailScheduleItem[];
+}
+
+export interface EmailSendNowResponse {
+  tenant_slug: string;
+  brand_name: string;
+  campaign_id: string;
+  sent_count: number;
+  mode: string;
+  deliveries: Array<{
+    recipient_email: string;
+    mode: string;
+    attachments: string[];
+    eml_path?: string;
+    sent_at_utc: string;
+  }>;
+}
