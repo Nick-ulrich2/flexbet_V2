@@ -10,6 +10,7 @@ import {
   FileSpreadsheet,
   FileText,
   Loader2,
+  Save,
   ShieldCheck,
   Sparkles,
 } from "lucide-react";
@@ -21,6 +22,7 @@ import {
   fetchCampaigns,
   fetchChurnSummary,
   generateCampaign,
+  updateCampaignSms,
 } from "@/lib/api";
 import { clearSession, readSession, type StoredSession } from "@/lib/session";
 import type { CampaignItem, PersonaSummary } from "@/lib/types";
@@ -41,6 +43,7 @@ export default function CampaignsPage() {
 
   const [loading, setLoading] = useState<boolean>(true);
   const [generating, setGenerating] = useState<boolean>(false);
+  const [savingSms, setSavingSms] = useState<boolean>(false);
   const [exportingKind, setExportingKind] = useState<"pdf" | "excel" | null>(
     null
   );
@@ -233,6 +236,58 @@ export default function CampaignsPage() {
       setCopied(false);
     }
   }
+
+  async function handleSaveSms() {
+    if (!session || !selectedCampaign) return;
+    setSavingSms(true);
+    setFeedback(null);
+    try {
+      const res = await updateCampaignSms(
+        session.tenant.slug,
+        session.token,
+        selectedCampaign.campaign_id,
+        editableSms
+      );
+      setEditableSms(res.sms_text);
+      setCampaigns((prev) =>
+        prev.map((c) =>
+          c.campaign_id === selectedCampaign.campaign_id
+            ? {
+                ...c,
+                sms_text: res.sms_text,
+                brief: {
+                  ...c.brief,
+                  sms_draft: { ...c.brief.sms_draft, sms_text: res.sms_text },
+                },
+              }
+            : c
+        )
+      );
+      setFeedback({
+        type: "success",
+        text: "SMS enregistré et mis à jour dans le PDF et les futurs e-mails.",
+      });
+    } catch (err) {
+      setFeedback({
+        type: "error",
+        text:
+          err instanceof ApiError
+            ? err.message
+            : "Impossible d'enregistrer le SMS.",
+      });
+    } finally {
+      setSavingSms(false);
+    }
+  }
+
+  const smsModified =
+    Boolean(selectedCampaign) &&
+    editableSms.trim() !== (selectedCampaign?.sms_text || "").trim();
+  const displayTargetUrl =
+    selectedCampaign?.sms_target_url &&
+    !selectedCampaign.sms_target_url.includes(".local")
+      ? selectedCampaign.sms_target_url
+      : "[LIEN DE VOTRE PLATEFORME]";
 
   const smsCharCount = editableSms.length;
   const smsSegments = Math.max(1, Math.ceil(smsCharCount / 160));
@@ -531,24 +586,46 @@ export default function CampaignsPage() {
 
                 <div className="mt-3 flex flex-wrap items-center justify-between gap-3">
                   <span className="text-xs text-[#6B7280]">
-                    Lien du site :{" "}
+                    Lien inclus :{" "}
                     <strong className="text-[#121215]">
-                      {selectedCampaign.sms_target_url}
+                      {displayTargetUrl}
                     </strong>
                   </span>
 
-                  <button
-                    type="button"
-                    onClick={() => void handleCopySms()}
-                    className="inline-flex cursor-pointer items-center gap-1.5 rounded-xl bg-[#121215] px-4 py-2 text-xs font-semibold text-white hover:bg-[#B10036]"
-                  >
-                    {copied ? (
-                      <Check className="h-3.5 w-3.5" />
-                    ) : (
-                      <Copy className="h-3.5 w-3.5" />
-                    )}
-                    <span>{copied ? "Copié !" : "Copier le SMS"}</span>
-                  </button>
+                  <div className="flex flex-wrap items-center gap-2">
+                    <button
+                      type="button"
+                      disabled={savingSms || !smsModified}
+                      onClick={() => void handleSaveSms()}
+                      className={`inline-flex cursor-pointer items-center gap-1.5 rounded-xl px-4 py-2 text-xs font-semibold transition-colors disabled:cursor-not-allowed disabled:opacity-50 ${
+                        smsModified
+                          ? "bg-[#B10036] text-white hover:bg-[#8E002B]"
+                          : "border border-[#D1D5DB] bg-white text-[#374151]"
+                      }`}
+                    >
+                      {savingSms ? (
+                        <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                      ) : (
+                        <Save className="h-3.5 w-3.5" />
+                      )}
+                      <span>
+                        {savingSms ? "Enregistrement..." : "Enregistrer le SMS"}
+                      </span>
+                    </button>
+
+                    <button
+                      type="button"
+                      onClick={() => void handleCopySms()}
+                      className="inline-flex cursor-pointer items-center gap-1.5 rounded-xl bg-[#121215] px-4 py-2 text-xs font-semibold text-white hover:bg-[#B10036]"
+                    >
+                      {copied ? (
+                        <Check className="h-3.5 w-3.5" />
+                      ) : (
+                        <Copy className="h-3.5 w-3.5" />
+                      )}
+                      <span>{copied ? "Copié !" : "Copier le SMS"}</span>
+                    </button>
+                  </div>
                 </div>
               </section>
 

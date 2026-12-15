@@ -108,7 +108,9 @@ def generate_tenant_campaign(
     top_drivers = list((model_metrics.get("top_drivers_auc_drop") or {}).keys())[:3]
     monthly_ggr_risk = float(model_metrics.get("monthly_ggr_at_risk_usd") or 0.0)
     payments = json.loads(tenant.get("payment_methods_json") or "[]")
-    brand_url = f"https://{tenant['domain']}"
+    raw_domain = str(tenant.get("domain") or "").strip()
+    is_local_domain = not raw_domain or raw_domain.endswith(".local")
+    brand_url = "[LIEN DE VOTRE PLATEFORME]" if is_local_domain else f"https://{raw_domain}"
 
     match_lines = [
         (
@@ -127,13 +129,12 @@ def generate_tenant_campaign(
 
     user_prompt = f"""
 Rédige le MarketingBriefV2 complet pour cette enseigne :
-- Marque : {tenant['name']} (domaine officiel : {brand_url}, pays : {tenant['country_code']}, devise : {tenant['currency']})
+- Marque : {tenant['name']} (lien du site : {brand_url}, pays : {tenant['country_code']}, devise : {tenant['currency']})
 - Moyens de paiement locaux : {', '.join(payments) or 'Standard'}
 - Segment ciblé : {req.target_persona} (effectif segment : {seg_row.get('players_count', 0)}, mise moyenne : {seg_row.get('avg_bet_usd', 0)} {tenant['currency']})
 - Cibles critiques éligibles (hors RG) dans ce segment : {eligible_critical}
 - Total joueurs exclus pour drapeau Jeu Responsable (RG) sur la marque : {excluded_rg}
-- GGR mensuel estimé à risque sur la marque : {monthly_ggr_risk:,.2f} {tenant['currency']}
-- Top 3 déclencheurs de churn mesurés par le ML : {', '.join(top_drivers) or 'inactivité, échecs paiement, satisfaction'}
+- Top 3 déclencheurs de départ mesurés : {', '.join(top_drivers) or 'inactivité, échecs paiement, satisfaction'}
 - Levier validé : {req.lever}
 - {promo_instruction}
 
@@ -142,22 +143,37 @@ Rédige le MarketingBriefV2 complet pour cette enseigne :
 </sports_market_data>
 """.strip()
 
-    if generator_fn is not None:
-        brief, model_used = generator_fn(user_prompt, SYSTEM_PROMPT, MarketingBriefV2, req.use_prod_fallback)
-    else:
-        brief, model_used = generate_structured_output(
-            user_prompt=user_prompt,
-            system_prompt=SYSTEM_PROMPT,
-            response_schema=MarketingBriefV2,
-            use_prod_fallback=req.use_prod_fallback,
-        )
+    try:
+        if generator_fn is not None:
+            brief, model_used = generator_fn(user_prompt, SYSTEM_PROMPT, MarketingBriefV2, req.use_prod_fallback)
+        else:
+            brief, model_used = generate_structured_output(
+                user_prompt=user_prompt,
+                system_prompt=SYSTEM_PROMPT,
+                response_schema=MarketingBriefV2,
+                use_prod_fallback=req.use_prod_fallback,
+            )
+    except RuntimeError as exc:
+        raise CollectorError(
+            "Le service IA Gemini est momentanément surchargé. Réessayez dans quelques secondes.",
+            status_code=503,
+        ) from exc
 
-    # Garde-fous stricts : ne jamais laisser le LLM altérer les compteurs SQL ou oublier la balise SMS
+    # Garde-fous stricts : ne jamais laisser le LLM altérer les compteurs SQL ou laisser une URL .local
     brief.brand_name = str(tenant["name"])
     brief.eligible_critical_players = eligible_critical
     brief.responsible_gambling_excluded_count = excluded_rg
 
     sms_clean = " ".join(brief.sms_draft.sms_text.split())
+    if is_local_domain and raw_domain:
+        sms_clean = re.sub(
+            rf"https?://(?:www\.)?{re.escape(raw_domain)}\S*",
+            "[LIEN DE VOTRE PLATEFORME]",
+            sms_clean,
+            flags=re.IGNORECASE,
+        )
+        sms_clean = sms_clean.replace(raw_domain, "[LIEN DE VOTRE PLATEFORME]")
+        brief.sms_draft.target_url = "[LIEN DE VOTRE PLATEFORME]"
     if (not req.promo_note or not req.promo_note.strip()) and "promo" not in sms_clean.lower():
         note = " [Ajouter promo/offre dispo si nécessaire]"
         if len(sms_clean) + len(note) <= 320:
@@ -321,3 +337,69 @@ def get_campaign_export_path(
     if not file_path.exists():
         raise CollectorError(f"Fichier {kind.upper()} introuvable sur disque.", status_code=404)
     return file_path
+
+
+def update_campaign_sms(
+    db_target: str | Path,
+    tenant_slug: str,
+    campaign_id: str,
+    sms_text: str,
+) -> dict[str, Any]:
+    """Enregistre le SMS modifié par le marketeur et met à jour le PDF associé."""
+    clean_slug = tenant_slug.strip().lower()
+    clean_sms = " ".join((sms_text or "").split())
+    if len(clean_sms) < 10:
+        raise CollectorError("Le texte du SMS est trop court (minimum 10 caractères).", status_code=422)
+
+    sms_len = len(clean_sms)
+    sms_meta = {
+        "char_count": sms_len,
+        "gsm_segments": 1 if sms_len <= 160 else (2 if sms_len <= 306 else 3),
+        "exceeds_single_sms": sms_len > 160,
+    }
+
+    with get_connection(db_target) as conn:
+        tenant_row = conn.execute(
+            "SELECT * FROM tenants WHERE slug = ? AND is_active = 1",
+            (clean_slug,),
+        ).fetchone()
+        if tenant_row is None:
+            raise CollectorError(f"Plateforme introuvable : {tenant_slug}", status_code=404)
+        tenant = dict(tenant_row)
+
+        row = conn.execute(
+            "SELECT id, brief_json, pdf_path FROM campaigns WHERE id = ? AND tenant_id = ?",
+            (campaign_id, tenant["id"]),
+        ).fetchone()
+        if row is None:
+            raise CollectorError(f"Campagne introuvable : {campaign_id}", status_code=404)
+
+        blob = json.loads(row["brief_json"] or "{}")
+        brief_dict = blob.get("brief") or {}
+        if isinstance(brief_dict.get("sms_draft"), dict):
+            brief_dict["sms_draft"]["sms_text"] = clean_sms
+        kpi_meta = blob.get("kpi_meta") or {}
+        kpi_meta["sms_meta"] = sms_meta
+        blob["brief"] = brief_dict
+        blob["kpi_meta"] = kpi_meta
+
+        conn.execute(
+            "UPDATE campaigns SET sms_text = ?, brief_json = ? WHERE id = ? AND tenant_id = ?",
+            (clean_sms, json.dumps(blob, ensure_ascii=False), campaign_id, tenant["id"]),
+        )
+        conn.commit()
+
+    pdf_path = Path(str(row["pdf_path"] or ""))
+    if pdf_path and pdf_path.parent.exists() and brief_dict:
+        try:
+            brief_obj = MarketingBriefV2(**brief_dict)
+            export_brief_to_pdf(brief=brief_obj, output_path=pdf_path, brand_meta=tenant, kpi_meta=kpi_meta)
+        except Exception:
+            pass
+
+    return {
+        "campaign_id": campaign_id,
+        "tenant_slug": clean_slug,
+        "sms_text": clean_sms,
+        "sms_meta": sms_meta,
+    }

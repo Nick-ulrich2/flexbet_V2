@@ -29,7 +29,7 @@ class SmsCampaignDraft(BaseModel):
         default="[Ajouter promo/offre dispo sur la plateforme si nécessaire]",
         description="Note explicite indiquant au marketeur où insérer une promotion active.",
     )
-    target_url: str = Field(..., description="URL officielle de la marque (ex: https://primebet.co.zw)")
+    target_url: str = Field(..., description="URL officielle de la marque (ex: [LIEN DE VOTRE PLATEFORME])")
     featured_match: str = Field(..., description="Match phare mis en avant dans le SMS")
 
 
@@ -46,7 +46,7 @@ class MarketingBriefV2(BaseModel):
     eligible_critical_players: int = Field(..., ge=0, description="Joueurs critiques éligibles hors Jeu Responsable")
     responsible_gambling_excluded_count: int = Field(..., ge=0, description="Joueurs exclus pour drapeau Jeu Responsable")
     recommended_lever: str = Field(..., description="Levier marketing prioritaire")
-    campaign_objective: str = Field(..., description="Objectif chiffré incluant le GGR mensuel à risque en USD")
+    campaign_objective: str = Field(..., description="Objectif chiffré centré sur la réactivation des joueurs à risque")
     mechanics: list[str] = Field(..., min_length=1, description="Mécanique opérationnelle en USD")
     local_payment_integration: list[str] = Field(..., min_length=1, description="Moyens de paiement locaux à sécuriser")
     operational_instructions: list[str] = Field(..., min_length=1, description="Étapes claires pour l'équipe CRM")
@@ -61,6 +61,10 @@ class CampaignGenerateRequest(BaseModel):
     lever: str = Field(default="Réactivation Match Phare & Rétention", min_length=2, max_length=120)
     promo_note: str | None = Field(default=None, max_length=200)
     use_prod_fallback: bool = False
+
+
+class CampaignSmsUpdateRequest(BaseModel):
+    sms_text: str = Field(min_length=10, max_length=480)
 
 
 class EmailScheduleCreate(BaseModel):

@@ -15,7 +15,12 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse, JSONResponse
 from sqlalchemy.exc import IntegrityError
 
-from app.ai.schemas import CampaignGenerateRequest, EmailScheduleCreate, EmailSendNowRequest
+from app.ai.schemas import (
+    CampaignGenerateRequest,
+    CampaignSmsUpdateRequest,
+    EmailScheduleCreate,
+    EmailSendNowRequest,
+)
 from app.core.config import get_settings, normalize_database_url
 from app.db.database import get_connection, init_database
 from app.schemas.auth import LoginRequest
@@ -55,6 +60,7 @@ from app.services.strategy_service import (
     generate_tenant_campaign,
     get_campaign_export_path,
     list_tenant_campaigns,
+    update_campaign_sms,
 )
 from app.services.temporal_service import (
     get_tenant_temporal_summary,
@@ -399,6 +405,16 @@ def create_app(
     ) -> dict[str, Any]:
         clean_slug, _payload, _user_out = _authorize_workspace(slug, authorization)
         return list_tenant_campaigns(active_db_url, clean_slug, limit=limit)
+
+    @fastapi_app.patch("/api/v1/workspace/{slug}/campaigns/{campaign_id}/sms", tags=["AI Strategist"])
+    def workspace_campaign_update_sms(
+        slug: str,
+        campaign_id: str,
+        req: CampaignSmsUpdateRequest,
+        authorization: str | None = Header(default=None),
+    ) -> dict[str, Any]:
+        clean_slug, _payload, _user_out = _authorize_workspace(slug, authorization)
+        return update_campaign_sms(active_db_url, clean_slug, campaign_id, req.sms_text)
 
     def _download_campaign_file(
         slug: str,

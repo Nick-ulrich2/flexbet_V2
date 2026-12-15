@@ -14,6 +14,30 @@ from reportlab.platypus import Paragraph, SimpleDocTemplate, Spacer, Table, Tabl
 
 from app.ai.schemas import MarketingBriefV2
 
+DRIVER_LABELS_FR: dict[str, str] = {
+    "satisfaction_score": "Score de satisfaction",
+    "days_since_last_activity": "Jours sans activité",
+    "engagement_intensity_hrs": "Temps de jeu récent",
+    "payment_failure_rate": "Taux d'échecs de paiement",
+    "payment_failures": "Échecs de paiement",
+    "primary_device": "Appareil utilisé",
+    "inactivity_to_tenure_ratio": "Inactivité relative",
+    "region": "Zone géographique",
+    "acquisition_channel": "Canal d'acquisition",
+    "time_on_site_mins": "Durée des sessions",
+    "bets_placed_total": "Nombre de paris",
+    "avg_bet_amount_usd": "Montant moyen par pari",
+    "payment_method": "Moyen de paiement",
+}
+
+
+def format_driver_labels(drivers: list[str] | None, limit: int = 3) -> str:
+    """Convertit les noms techniques des indicateurs ML en libellés français clairs."""
+    if not drivers:
+        return "Inactivité, Satisfaction, Échecs de paiement"
+    labels = [DRIVER_LABELS_FR.get(d, d.replace("_", " ")) for d in drivers[:limit]]
+    return ", ".join(labels)
+
 
 def export_brief_to_pdf(
     brief: MarketingBriefV2,
@@ -94,7 +118,12 @@ def export_brief_to_pdf(
                 pass
         canv.setFillColor(colors.white)
         canv.setFont("Helvetica-Bold", 10)
-        canv.drawRightString(w - 1.5 * cm, h - 0.95 * cm, f"{brand_name} ({domain}) · {currency}")
+        header_label = (
+            f"{brand_name} ({domain}) · {currency}"
+            if domain and not domain.endswith(".local")
+            else f"{brand_name} · {currency}"
+        )
+        canv.drawRightString(w - 1.5 * cm, h - 0.95 * cm, header_label)
 
         canv.setFillColor(colors.HexColor("#64748B"))
         canv.setFont("Helvetica", 8)
@@ -123,12 +152,10 @@ def export_brief_to_pdf(
     ]
 
     kpi = kpi_meta or {}
-    ggr_risk = kpi.get("monthly_ggr_at_risk_usd", 0.0)
-    top_drivers = ", ".join(kpi.get("top_drivers", [])[:3]) or "Inactivité, Satisfaction, Échecs paiement"
+    top_drivers = format_driver_labels(kpi.get("top_drivers"))
     summary_rows = [
         ["Cibles critiques éligibles", f"{brief.eligible_critical_players} joueurs"],
         ["Exclus Jeu Responsable (RG)", f"{brief.responsible_gambling_excluded_count} joueurs (protégés)"],
-        [f"GGR mensuel estimé à risque ({currency})", f"{ggr_risk:,.2f} {currency}"],
         ["Top 3 facteurs de départ", top_drivers],
     ]
     tbl = Table(summary_rows, colWidths=[6.5 * cm, 11.2 * cm])

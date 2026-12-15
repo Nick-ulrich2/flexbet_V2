@@ -211,30 +211,59 @@ export default function DashboardPage() {
     };
   }, [fetchActiveList, fetchCategoryCounts, loadOverview, router]);
 
-  async function applyListFilter(opts: {
-    cat: ListCategory;
-    persona: string;
-    search: string;
-    offset: number;
-  }) {
-    if (!session || !summary?.has_model) return;
-    setCategory(opts.cat);
-    setSelectedPersona(opts.persona);
-    setActiveSearch(opts.search);
-    setPageOffset(opts.offset);
-    setTargetsLoading(true);
-    try {
-      await fetchActiveList(session.tenant.slug, session.token, opts);
-    } catch (err) {
-      if (err instanceof ApiError && (err.status === 401 || err.status === 403)) {
-        clearSession();
-        router.replace("/login");
-        return;
+  const applyListFilter = useCallback(
+    async (opts: {
+      cat: ListCategory;
+      persona: string;
+      search: string;
+      offset: number;
+    }) => {
+      if (!session || !summary?.has_model) return;
+      setCategory(opts.cat);
+      setSelectedPersona(opts.persona);
+      setActiveSearch(opts.search);
+      setPageOffset(opts.offset);
+      setTargetsLoading(true);
+      try {
+        await fetchActiveList(session.tenant.slug, session.token, opts);
+      } catch (err) {
+        if (
+          err instanceof ApiError &&
+          (err.status === 401 || err.status === 403)
+        ) {
+          clearSession();
+          router.replace("/login");
+          return;
+        }
+      } finally {
+        setTargetsLoading(false);
       }
-    } finally {
-      setTargetsLoading(false);
-    }
-  }
+    },
+    [fetchActiveList, router, session, summary?.has_model]
+  );
+
+  useEffect(() => {
+    if (loading || !summary?.has_model) return;
+    const trimmed = searchInput.trim();
+    if (trimmed === activeSearch) return;
+    const timer = window.setTimeout(() => {
+      void applyListFilter({
+        cat: category,
+        persona: selectedPersona,
+        search: trimmed,
+        offset: 0,
+      });
+    }, 350);
+    return () => window.clearTimeout(timer);
+  }, [
+    activeSearch,
+    applyListFilter,
+    category,
+    loading,
+    searchInput,
+    selectedPersona,
+    summary?.has_model,
+  ]);
 
   async function handleRetrain() {
     if (!session) return;
@@ -350,10 +379,9 @@ export default function DashboardPage() {
   const totalPlayers = summary?.totals.total_players ?? 0;
   const stableCount = Math.max(
     0,
-    totalPlayers -
+    (summary?.totals.eligible_marketing ?? 0) -
       categoryCounts.moderate -
-      categoryCounts.urgent -
-      categoryCounts.neverContact
+      categoryCounts.urgent
   );
   const personas = useMemo(() => summary?.by_persona ?? [], [summary]);
 

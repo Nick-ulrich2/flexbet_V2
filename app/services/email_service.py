@@ -11,6 +11,7 @@ from email.message import EmailMessage
 from pathlib import Path
 from typing import Any
 
+from app.ai.pdf_exporter import format_driver_labels
 from app.ai.schemas import EmailScheduleCreate
 from app.core.config import PROJECT_ROOT, Settings, get_settings
 from app.db.database import get_connection
@@ -66,7 +67,7 @@ def list_email_schedules(
 
     return {
         "tenant_slug": tenant["slug"],
-        "smtp_configured": bool(cfg.smtp_host and cfg.smtp_user),
+        "smtp_configured": bool(cfg.smtp_host and cfg.smtp_user and cfg.smtp_password),
         "schedules": [
             {
                 "schedule_id": r["id"],
@@ -162,27 +163,27 @@ def _deliver_single_recipient(
     blob = json.loads(cmp_row["brief_json"] or "{}")
     brief = blob.get("brief", {})
     kpi_meta = blob.get("kpi_meta", {})
-    currency = str(tenant.get("currency") or "USD")
-    ggr_risk = float(kpi_meta.get("monthly_ggr_at_risk_usd") or 0.0)
-    top_drivers = ", ".join(kpi_meta.get("top_drivers", [])[:3]) or "Inactivité, Satisfaction, Échecs paiement"
+    top_drivers = format_driver_labels(kpi_meta.get("top_drivers"))
     eligible_critical = int(brief.get("eligible_critical_players", 0))
     excluded_rg = int(brief.get("responsible_gambling_excluded_count", 0))
+    domain = str(tenant.get("domain") or "").strip()
+    is_local_domain = not domain or domain.endswith(".local")
+    platform_line = tenant["name"] if is_local_domain else f"{tenant['name']} ({domain})"
 
     msg = EmailMessage()
     msg["Subject"] = f"[{tenant['name']}] Plan de Rétention & Cibles — {cmp_row['target_segment']}"
-    msg["From"] = cfg.smtp_from or cfg.smtp_user or f"crm-ai@{tenant['domain']}"
+    msg["From"] = cfg.smtp_from or cfg.smtp_user or f"crm-{tenant['slug']}@flexbet-retention.com"
     msg["To"] = recipient_email
 
     body_lines = [
-        f"Plateforme : {tenant['name']} ({tenant['domain']})",
+        f"Plateforme : {platform_line}",
         f"Segment ciblé : {cmp_row['target_segment']}",
         "",
-        "Synthèse chiffrée :",
-        f"- Cibles critiques éligibles : {eligible_critical} joueurs ({excluded_rg} exclus Jeu Responsable)",
-        f"- GGR mensuel estimé à risque : {ggr_risk:,.2f} {currency}",
-        f"- Top 3 raisons détectées : {top_drivers}",
+        "Synthèse :",
+        f"- Joueurs urgents à contacter : {eligible_critical} ({excluded_rg} exclus Jeu Responsable)",
+        f"- Top 3 facteurs de départ : {top_drivers}",
         "",
-        "SMS standard adaptable prêt pour envoi :",
+        "SMS prêt pour envoi :",
         f"{cmp_row['sms_text']}",
     ]
     msg.set_content("\n".join(body_lines))

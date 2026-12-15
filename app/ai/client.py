@@ -30,9 +30,13 @@ def generate_structured_output(
         raise RuntimeError("GEMINI_API_KEY manquante dans .env.")
 
     client = genai.Client(api_key=cfg.gemini_api_key)
-    candidates = list(cfg.gemini_prod_models) if use_prod_fallback else [cfg.gemini_dev_model]
-    if not candidates:
-        candidates = ["gemini-3.5-flash-lite"]
+    raw_candidates = (
+        [*cfg.gemini_prod_models, cfg.gemini_dev_model]
+        if use_prod_fallback
+        else [cfg.gemini_dev_model, *cfg.gemini_prod_models]
+    )
+    raw_candidates.extend(["gemini-2.5-flash", "gemini-2.5-flash-lite"])
+    candidates = list(dict.fromkeys(m for m in raw_candidates if m))
 
     gen_config = types.GenerateContentConfig(
         system_instruction=system_prompt,

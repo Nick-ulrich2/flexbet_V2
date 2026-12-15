@@ -408,3 +408,26 @@ export async function sendCampaignEmailNow(
     }
   );
 }
+
+export async function updateCampaignSms(
+  slug: string,
+  token: string,
+  campaignId: string,
+  smsText: string
+): Promise<{
+  campaign_id: string;
+  tenant_slug: string;
+  sms_text: string;
+  sms_meta: { char_count: number; gsm_segments: number; exceeds_single_sms: boolean };
+}> {
+  return apiRequest(
+    `/api/v1/workspace/${encodeURIComponent(slug)}/campaigns/${encodeURIComponent(campaignId)}/sms`,
+    {
+      method: "PATCH",
+      headers: {
+        Authorization: `Bearer ${token}`,
+      },
+      body: JSON.stringify({ sms_text: smsText }),
+    }
+  );
+}

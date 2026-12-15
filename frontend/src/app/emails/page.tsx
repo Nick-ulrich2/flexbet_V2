@@ -600,7 +600,11 @@ export default function EmailsPage() {
               </div>
               <div className="border-t-2 border-[#B10036] p-5 text-xs sm:text-sm text-[#374151] space-y-3">
                 <p className="font-semibold text-[#121215]">
-                  Plateforme : {session.tenant.name} ({session.tenant.domain})
+                  Plateforme :{" "}
+                  {session.tenant.domain &&
+                  !session.tenant.domain.endsWith(".local")
+                    ? `${session.tenant.name} (${session.tenant.domain})`
+                    : session.tenant.name}
                 </p>
                 {previewCampaign ? (
                   <>
