@@ -2,7 +2,8 @@
 
 from __future__ import annotations
 
-from io import BytesIO
+import csv
+from io import BytesIO, StringIO
 import json
 import uuid
 from datetime import datetime, timezone
@@ -309,6 +310,50 @@ def get_churn_summary(db_target: str | Path, tenant_slug: str) -> dict[str, Any]
     }
 
 
+def _build_targets_where(
+    tenant_id: str,
+    exclude_rg: bool = True,
+    only_rg: bool = False,
+    risk_level: str | None = None,
+    persona: str | None = None,
+    search: str | None = None,
+) -> tuple[str, list[Any]]:
+    """Construit la clause SQL WHERE et ses paramètres pour les listes et exports de cibles."""
+    clauses = ["tenant_id = ?"]
+    params: list[Any] = [tenant_id]
+
+    if only_rg:
+        clauses.append("responsible_gambling_flag = 1")
+    elif exclude_rg:
+        clauses.append("responsible_gambling_flag = 0")
+    if risk_level:
+        clean_risk = risk_level.strip()
+        if clean_risk.lower() == "at_risk":
+            clauses.append("risk_level IN ('Critique', 'Modéré')")
+        else:
+            clauses.append("risk_level = ?")
+            params.append(clean_risk)
+    if persona:
+        clauses.append("persona = ?")
+        params.append(persona.strip())
+    if search and search.strip():
+        like_term = f"%{search.strip().lower()}%"
+        clauses.append(
+            "(LOWER(player_ref) LIKE ? OR LOWER(persona) LIKE ? OR LOWER(top_reasons_json) LIKE ?)"
+        )
+        params.extend([like_term, like_term, like_term])
+
+    return " AND ".join(clauses), params
+
+
+def _safe_csv_cell(val: Any) -> str:
+    """Neutralise l'injection de formules CSV (=, +, -, @) à l'ouverture dans Excel."""
+    text = str(val if val is not None else "")
+    if text and text[0] in ("=", "+", "-", "@", "\t", "\r"):
+        return "'" + text
+    return text
+
+
 def list_churn_targets(
     db_target: str | Path,
     tenant_slug: str,
@@ -323,33 +368,14 @@ def list_churn_targets(
     """Liste les joueurs ciblables (ou à ne jamais contacter si only_rg=True) triés par risque décroissant."""
     with get_connection(db_target) as conn:
         tenant = _resolve_tenant(conn, tenant_slug)
-        tid = tenant["id"]
-
-        clauses = ["tenant_id = ?"]
-        params: list[Any] = [tid]
-
-        if only_rg:
-            clauses.append("responsible_gambling_flag = 1")
-        elif exclude_rg:
-            clauses.append("responsible_gambling_flag = 0")
-        if risk_level:
-            clean_risk = risk_level.strip()
-            if clean_risk.lower() == "at_risk":
-                clauses.append("risk_level IN ('Critique', 'Modéré')")
-            else:
-                clauses.append("risk_level = ?")
-                params.append(clean_risk)
-        if persona:
-            clauses.append("persona = ?")
-            params.append(persona.strip())
-        if search and search.strip():
-            like_term = f"%{search.strip().lower()}%"
-            clauses.append(
-                "(LOWER(player_ref) LIKE ? OR LOWER(persona) LIKE ? OR LOWER(top_reasons_json) LIKE ?)"
-            )
-            params.extend([like_term, like_term, like_term])
-
-        where_sql = " AND ".join(clauses)
+        where_sql, params = _build_targets_where(
+            tenant["id"],
+            exclude_rg=exclude_rg,
+            only_rg=only_rg,
+            risk_level=risk_level,
+            persona=persona,
+            search=search,
+        )
         safe_limit = max(1, min(int(limit), 200))
         safe_offset = max(0, int(offset))
 
@@ -398,3 +424,91 @@ def list_churn_targets(
             for r in rows
         ],
     }
+
+
+def export_churn_targets_csv(
+    db_target: str | Path,
+    tenant_slug: str,
+    exclude_rg: bool = True,
+    only_rg: bool = False,
+    risk_level: str | None = None,
+    persona: str | None = None,
+    search: str | None = None,
+) -> tuple[bytes, str]:
+    """Exporte en CSV (UTF-8 BOM pour Excel) l'intégralité des joueurs d'une catégorie filtrée."""
+    with get_connection(db_target) as conn:
+        tenant = _resolve_tenant(conn, tenant_slug)
+        where_sql, params = _build_targets_where(
+            tenant["id"],
+            exclude_rg=exclude_rg,
+            only_rg=only_rg,
+            risk_level=risk_level,
+            persona=persona,
+            search=search,
+        )
+        rows = conn.execute(
+            f"""
+            SELECT player_ref, persona, risk_level, churn_risk_pct, top_reasons_json,
+                   days_since_last_activity, payment_failures, payment_method
+            FROM player_churn_scores
+            WHERE {where_sql}
+            ORDER BY churn_risk_pct DESC, total_stake_usd DESC
+            """,
+            tuple(params),
+        ).fetchall()
+
+    buf = StringIO()
+    writer = csv.writer(buf, delimiter=";")
+
+    if only_rg:
+        writer.writerow([
+            "ID Joueur",
+            "Profil",
+            "Regle envoi",
+            "Niveau interne",
+            "Risque (%)",
+            "Signaux observes",
+        ])
+        for r in rows:
+            reasons = " | ".join(json.loads(r["top_reasons_json"] or "[]")[:2])
+            writer.writerow([
+                _safe_csv_cell(r["player_ref"]),
+                _safe_csv_cell(r["persona"]),
+                "Ne jamais contacter (Jeu Responsable)",
+                _safe_csv_cell(r["risk_level"]),
+                f"{float(r['churn_risk_pct'] or 0.0):.1f}",
+                _safe_csv_cell(reasons),
+            ])
+        cat_slug = "ne_jamais_contacter"
+    else:
+        writer.writerow([
+            "ID Joueur",
+            "Profil",
+            "Niveau",
+            "Risque (%)",
+            "Jours inactivite",
+            "Echecs paiement",
+            "Moyen de paiement",
+            "Raisons detectees",
+        ])
+        for r in rows:
+            reasons = " | ".join(json.loads(r["top_reasons_json"] or "[]")[:2])
+            writer.writerow([
+                _safe_csv_cell(r["player_ref"]),
+                _safe_csv_cell(r["persona"]),
+                _safe_csv_cell(r["risk_level"]),
+                f"{float(r['churn_risk_pct'] or 0.0):.1f}",
+                int(round(float(r["days_since_last_activity"] or 0.0))),
+                int(r["payment_failures"] or 0),
+                _safe_csv_cell(r["payment_method"]),
+                _safe_csv_cell(reasons),
+            ])
+        clean_risk = (risk_level or "").strip().lower()
+        cat_slug = (
+            "departs_urgents"
+            if clean_risk == "critique"
+            else ("a_surveiller" if clean_risk == "modéré" else "joueurs_filtres")
+        )
+
+    filename = f"{tenant['slug']}_{cat_slug}.csv"
+    return buf.getvalue().encode("utf-8-sig"), filename

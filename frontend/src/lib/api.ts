@@ -207,6 +207,70 @@ export async function trainChurnModel(
   );
 }
 
+export async function downloadTargetsCsv(
+  slug: string,
+  token: string,
+  options: {
+    excludeRg?: boolean;
+    onlyRg?: boolean;
+    riskLevel?: string;
+    persona?: string;
+    search?: string;
+  } = {}
+): Promise<string> {
+  const params = new URLSearchParams();
+  if (options.excludeRg !== undefined) {
+    params.set("exclude_rg", String(options.excludeRg));
+  }
+  if (options.onlyRg !== undefined) {
+    params.set("only_rg", String(options.onlyRg));
+  }
+  if (options.riskLevel) {
+    params.set("risk_level", options.riskLevel);
+  }
+  if (options.persona) {
+    params.set("persona", options.persona);
+  }
+  if (options.search && options.search.trim()) {
+    params.set("search", options.search.trim());
+  }
+
+  const url = `${API_BASE_URL}/api/v1/workspace/${encodeURIComponent(slug)}/churn/targets/export?${params.toString()}`;
+  let response: Response;
+  try {
+    response = await fetch(url, {
+      method: "GET",
+      headers: { Authorization: `Bearer ${token}` },
+    });
+  } catch {
+    throw new ApiError(
+      "Impossible de joindre le serveur API pour l'export CSV.",
+      0
+    );
+  }
+
+  if (!response.ok) {
+    throw new ApiError(
+      `Échec du téléchargement CSV (${response.status}).`,
+      response.status
+    );
+  }
+
+  const disposition = response.headers.get("content-disposition") || "";
+  const match = /filename="([^"]+)"/i.exec(disposition);
+  const filename = match?.[1] || `${slug}_joueurs.csv`;
+  const blob = await response.blob();
+  const blobUrl = window.URL.createObjectURL(blob);
+  const link = document.createElement("a");
+  link.href = blobUrl;
+  link.download = filename;
+  document.body.appendChild(link);
+  link.click();
+  link.remove();
+  window.URL.revokeObjectURL(blobUrl);
+  return filename;
+}
+
 export async function importPlayersCsv(
   slug: string,
   token: string,

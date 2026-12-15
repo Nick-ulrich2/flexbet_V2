@@ -10,6 +10,7 @@ import {
   CheckCircle2,
   ChevronLeft,
   ChevronRight,
+  Download,
   Loader2,
   RefreshCw,
   Search,
@@ -22,6 +23,7 @@ import {
 import { AppShell } from "@/components/layout/AppShell";
 import {
   ApiError,
+  downloadTargetsCsv,
   fetchChurnSummary,
   fetchChurnTargets,
   fetchWorkspaceContext,
@@ -65,41 +67,67 @@ export default function DashboardPage() {
     urgent: 0,
     neverContact: 0,
   });
+  const [tabCounts, setTabCounts] = useState({
+    moderate: 0,
+    urgent: 0,
+    neverContact: 0,
+  });
 
   const [loading, setLoading] = useState<boolean>(true);
   const [targetsLoading, setTargetsLoading] = useState<boolean>(false);
   const [actionBusy, setActionBusy] = useState<boolean>(false);
+  const [downloadingCsv, setDownloadingCsv] = useState<boolean>(false);
   const [feedback, setFeedback] = useState<{
     type: "success" | "error";
     text: string;
   } | null>(null);
 
-  const fetchCategoryCounts = useCallback(
-    async (slug: string, token: string) => {
+  const fetchTabCounts = useCallback(
+    async (
+      slug: string,
+      token: string,
+      opts: { persona?: string; search?: string } = {}
+    ) => {
       const [modRes, urgentRes, neverRes] = await Promise.all([
         fetchChurnTargets(slug, token, {
           excludeRg: true,
           riskLevel: "Modéré",
+          persona: opts.persona || undefined,
+          search: opts.search || undefined,
           limit: 1,
         }),
         fetchChurnTargets(slug, token, {
           excludeRg: true,
           riskLevel: "Critique",
+          persona: opts.persona || undefined,
+          search: opts.search || undefined,
           limit: 1,
         }),
         fetchChurnTargets(slug, token, {
           excludeRg: false,
           onlyRg: true,
+          persona: opts.persona || undefined,
+          search: opts.search || undefined,
           limit: 1,
         }),
       ]);
-      setCategoryCounts({
+      const counts = {
         moderate: modRes.total_matching,
         urgent: urgentRes.total_matching,
         neverContact: neverRes.total_matching,
-      });
+      };
+      setTabCounts(counts);
+      return counts;
     },
     []
+  );
+
+  const fetchCategoryCounts = useCallback(
+    async (slug: string, token: string) => {
+      const counts = await fetchTabCounts(slug, token, {});
+      setCategoryCounts(counts);
+    },
+    [fetchTabCounts]
   );
 
   const fetchActiveList = useCallback(
@@ -219,13 +247,25 @@ export default function DashboardPage() {
       offset: number;
     }) => {
       if (!session || !summary?.has_model) return;
+      const filterChanged =
+        opts.persona !== selectedPersona || opts.search !== activeSearch;
       setCategory(opts.cat);
       setSelectedPersona(opts.persona);
       setActiveSearch(opts.search);
       setPageOffset(opts.offset);
       setTargetsLoading(true);
       try {
-        await fetchActiveList(session.tenant.slug, session.token, opts);
+        if (filterChanged) {
+          await Promise.all([
+            fetchActiveList(session.tenant.slug, session.token, opts),
+            fetchTabCounts(session.tenant.slug, session.token, {
+              persona: opts.persona,
+              search: opts.search,
+            }),
+          ]);
+        } else {
+          await fetchActiveList(session.tenant.slug, session.token, opts);
+        }
       } catch (err) {
         if (
           err instanceof ApiError &&
@@ -239,8 +279,66 @@ export default function DashboardPage() {
         setTargetsLoading(false);
       }
     },
-    [fetchActiveList, router, session, summary?.has_model]
+    [
+      activeSearch,
+      fetchActiveList,
+      fetchTabCounts,
+      router,
+      selectedPersona,
+      session,
+      summary?.has_model,
+    ]
   );
+
+  async function handleExportCsv() {
+    if (!session || !summary?.has_model) return;
+    setDownloadingCsv(true);
+    setFeedback(null);
+    try {
+      const exportParams =
+        category === "never_contact"
+          ? {
+              excludeRg: false,
+              onlyRg: true,
+              persona: selectedPersona || undefined,
+              search: activeSearch || undefined,
+            }
+          : category === "urgent"
+            ? {
+                excludeRg: true,
+                onlyRg: false,
+                riskLevel: "Critique",
+                persona: selectedPersona || undefined,
+                search: activeSearch || undefined,
+              }
+            : {
+                excludeRg: true,
+                onlyRg: false,
+                riskLevel: "Modéré",
+                persona: selectedPersona || undefined,
+                search: activeSearch || undefined,
+              };
+      const filename = await downloadTargetsCsv(
+        session.tenant.slug,
+        session.token,
+        exportParams
+      );
+      setFeedback({
+        type: "success",
+        text: `Export CSV téléchargé : ${filename} (${formatCount(totalMatching)} joueurs).`,
+      });
+    } catch (err) {
+      setFeedback({
+        type: "error",
+        text:
+          err instanceof ApiError
+            ? err.message
+            : "Impossible de télécharger le fichier CSV.",
+      });
+    } finally {
+      setDownloadingCsv(false);
+    }
+  }
 
   useEffect(() => {
     if (loading || !summary?.has_model) return;
@@ -689,10 +787,55 @@ export default function DashboardPage() {
                       </option>
                     ))}
                   </select>
+
+                  <button
+                    type="button"
+                    disabled={downloadingCsv || totalMatching === 0}
+                    onClick={() => void handleExportCsv()}
+                    className="inline-flex cursor-pointer items-center gap-1.5 rounded-xl border border-[#D1D5DB] bg-white px-3 py-2 text-xs font-semibold text-[#121215] shadow-[0_1px_2px_rgba(18,18,21,0.04)] transition-colors hover:border-[#B10036] hover:text-[#B10036] disabled:cursor-not-allowed disabled:opacity-50"
+                  >
+                    {downloadingCsv ? (
+                      <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                    ) : (
+                      <Download className="h-3.5 w-3.5" />
+                    )}
+                    <span>Télécharger CSV</span>
+                  </button>
                 </div>
               </div>
 
-              {/* 3 Onglets mutuellement exclusifs */}
+              {(selectedPersona || activeSearch) && (
+                <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-[#E5E7EB] bg-[#FCFBFA] px-3.5 py-2 text-xs text-[#4B5563]">
+                  <span>
+                    Compteurs mis à jour pour :{" "}
+                    <strong className="text-[#121215]">
+                      {[
+                        selectedPersona || "Tous les profils",
+                        activeSearch ? `recherche «${activeSearch}»` : "",
+                      ]
+                        .filter(Boolean)
+                        .join(" · ")}
+                    </strong>
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setSearchInput("");
+                      void applyListFilter({
+                        cat: category,
+                        persona: "",
+                        search: "",
+                        offset: 0,
+                      });
+                    }}
+                    className="font-semibold text-[#B10036] hover:underline"
+                  >
+                    Réinitialiser
+                  </button>
+                </div>
+              )}
+
+              {/* 3 Onglets mutuellement exclusifs (compteurs dynamiques selon profil/recherche) */}
               <div className="flex flex-wrap gap-2">
                 <button
                   type="button"
@@ -718,7 +861,7 @@ export default function DashboardPage() {
                         : "bg-white text-[#121215]"
                     }`}
                   >
-                    {formatCount(categoryCounts.moderate)}
+                    {formatCount(tabCounts.moderate)}
                   </span>
                 </button>
 
@@ -746,7 +889,7 @@ export default function DashboardPage() {
                         : "bg-white text-[#B10036]"
                     }`}
                   >
-                    {formatCount(categoryCounts.urgent)}
+                    {formatCount(tabCounts.urgent)}
                   </span>
                 </button>
 
@@ -775,7 +918,7 @@ export default function DashboardPage() {
                         : "bg-white text-[#374151]"
                     }`}
                   >
-                    {formatCount(categoryCounts.neverContact)}
+                    {formatCount(tabCounts.neverContact)}
                   </span>
                 </button>
               </div>

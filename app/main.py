@@ -12,7 +12,7 @@ from typing import Any, Literal
 from fastapi import FastAPI, Header, Query, Request
 from fastapi.concurrency import run_in_threadpool
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import FileResponse, JSONResponse
+from fastapi.responses import FileResponse, JSONResponse, Response
 from sqlalchemy.exc import IntegrityError
 
 from app.ai.schemas import (
@@ -33,6 +33,7 @@ from app.services.auth_service import (
     seed_default_users,
 )
 from app.services.churn_service import (
+    export_churn_targets_csv,
     get_churn_summary,
     import_tenant_players_csv,
     list_churn_targets,
@@ -356,6 +357,32 @@ def create_app(
             search=search,
             limit=limit,
             offset=offset,
+        )
+
+    @fastapi_app.get("/api/v1/workspace/{slug}/churn/targets/export", tags=["ML Engine"])
+    def workspace_churn_targets_export(
+        slug: str,
+        exclude_rg: bool = Query(default=True),
+        only_rg: bool = Query(default=False),
+        risk_level: str | None = Query(default=None),
+        persona: str | None = Query(default=None),
+        search: str | None = Query(default=None),
+        authorization: str | None = Header(default=None),
+    ) -> Response:
+        clean_slug, _payload, _user_out = _authorize_workspace(slug, authorization)
+        csv_bytes, filename = export_churn_targets_csv(
+            active_db_url,
+            clean_slug,
+            exclude_rg=exclude_rg,
+            only_rg=only_rg,
+            risk_level=risk_level,
+            persona=persona,
+            search=search,
+        )
+        return Response(
+            content=csv_bytes,
+            media_type="text/csv; charset=utf-8",
+            headers={"Content-Disposition": f'attachment; filename="{filename}"'},
         )
 
     @fastapi_app.post("/api/v1/workspace/{slug}/churn/temporal/train", tags=["ML Temporal 21d"])
