@@ -15,7 +15,7 @@ from app.ai.pdf_exporter import export_brief_to_pdf
 from app.ai.schemas import CampaignGenerateRequest, MarketingBriefV2
 from app.core.config import PROJECT_ROOT
 from app.db.database import get_connection
-from app.services.churn_service import get_churn_summary, list_churn_targets
+from app.services.churn_service import fetch_all_churn_targets, get_churn_summary
 from app.services.collector_service import (
     CollectorError,
     get_tenant_market_snapshot,
@@ -74,35 +74,90 @@ def generate_tenant_campaign(
             status_code=400,
         )
 
+    clean_persona = req.target_persona.strip()
+    is_all_personas = clean_persona.upper() == "ALL" or clean_persona.lower() in {
+        "tous",
+        "tous les profils",
+    }
     persona_names = [p["persona"] for p in summary.get("by_persona", [])]
-    if persona_names and req.target_persona not in persona_names:
+    if not is_all_personas and persona_names and clean_persona not in persona_names:
         raise CollectorError(
             f"Segment inconnu pour '{clean_slug}' : {req.target_persona}. Choix : {persona_names}",
             status_code=400,
         )
 
-    # S'assure qu'il existe au moins des affiches légales en base
-    market = get_tenant_market_snapshot(db_target, clean_slug, limit=15, offset=0)
+    persona_filter = None if is_all_personas else clean_persona
+    persona_label = "Tous les profils" if is_all_personas else clean_persona
+    risk_labels = {
+        "Critique": "Départs urgents",
+        "Modéré": "À surveiller",
+        "at_risk": "Tous à risque",
+    }
+    risk_label = risk_labels.get(req.risk_scope, req.risk_scope)
+
+    # Charge jusqu'à 2000 matchs pour retrouver n'importe quel match choisi en Page 3
+    market = get_tenant_market_snapshot(db_target, clean_slug, limit=2000, offset=0)
     if not market.get("matches"):
         run_tenant_scrape(db_target, clean_slug, scraper=scraper, mode="full")
-        market = get_tenant_market_snapshot(db_target, clean_slug, limit=15, offset=0)
+        market = get_tenant_market_snapshot(db_target, clean_slug, limit=2000, offset=0)
 
-    matches = market.get("matches", [])[:6]
-    if not matches:
+    all_matches = market.get("matches", [])
+    if not all_matches:
         raise CollectorError("Aucun match sportif disponible pour construire la campagne.", status_code=400)
 
-    seg_row = next((p for p in summary["by_persona"] if p["persona"] == req.target_persona), {})
-    all_targets = list_churn_targets(
+    chosen_match = None
+    if req.featured_match_id and req.featured_match_id.strip():
+        mid = req.featured_match_id.strip()
+        chosen_match = next(
+            (m for m in all_matches if m.get("external_match_id") == mid),
+            None,
+        )
+    if chosen_match is not None:
+        other_matches = [
+            m for m in all_matches if m.get("external_match_id") != chosen_match.get("external_match_id")
+        ]
+        matches = [chosen_match] + other_matches[:5]
+    else:
+        matches = all_matches[:6]
+
+    if is_all_personas:
+        seg_row = {
+            "players_count": summary["totals"].get("total_players", 0),
+            "avg_bet_usd": round(
+                sum(p.get("avg_bet_usd", 0) * p.get("players_count", 0) for p in summary.get("by_persona", []))
+                / max(1, summary["totals"].get("total_players", 1)),
+                2,
+            ),
+            "excluded_rg_count": summary["totals"].get("excluded_rg", 0),
+        }
+    else:
+        seg_row = next((p for p in summary["by_persona"] if p["persona"] == clean_persona), {})
+
+    matched_targets = fetch_all_churn_targets(
         db_target,
         clean_slug,
         exclude_rg=True,
-        persona=req.target_persona,
-        limit=200,
-        offset=0,
+        risk_level=req.risk_scope,
+        persona=persona_filter,
     )
-    critical_targets = [t for t in all_targets["targets"] if t["risk_level"] == "Critique"]
-    eligible_critical = len(critical_targets)
+    export_rows = matched_targets
+    if not export_rows:
+        export_rows = fetch_all_churn_targets(
+            db_target,
+            clean_slug,
+            exclude_rg=True,
+            risk_level="at_risk",
+            persona=persona_filter,
+        ) or fetch_all_churn_targets(
+            db_target,
+            clean_slug,
+            exclude_rg=True,
+            persona=persona_filter,
+        )
+
+    eligible_targets_count = len(matched_targets) if matched_targets else len(export_rows)
     excluded_rg = int(summary["totals"].get("excluded_rg", 0))
+    segment_excluded_rg = int(seg_row.get("excluded_rg_count", excluded_rg))
 
     model_metrics = (summary["active_model"] or {}).get("metrics", {})
     top_drivers = list((model_metrics.get("top_drivers_auc_drop") or {}).keys())[:3]
@@ -121,6 +176,12 @@ def generate_tenant_campaign(
         for m in matches
     ]
 
+    chosen_match_note = (
+        f"- Match phare imposé par le marketeur : {chosen_match['home_team']} vs {chosen_match['away_team']} ({chosen_match['competition']}) — mets obligatoirement ce match au cœur du SMS et en 1re position.\n"
+        if chosen_match is not None
+        else ""
+    )
+
     promo_instruction = (
         f"Offre précisée par le marketeur : {req.promo_note.strip()}"
         if req.promo_note and req.promo_note.strip()
@@ -131,12 +192,12 @@ def generate_tenant_campaign(
 Rédige le MarketingBriefV2 complet pour cette enseigne :
 - Marque : {tenant['name']} (lien du site : {brand_url}, pays : {tenant['country_code']}, devise : {tenant['currency']})
 - Moyens de paiement locaux : {', '.join(payments) or 'Standard'}
-- Segment ciblé : {req.target_persona} (effectif segment : {seg_row.get('players_count', 0)}, mise moyenne : {seg_row.get('avg_bet_usd', 0)} {tenant['currency']})
-- Cibles critiques éligibles (hors RG) dans ce segment : {eligible_critical}
+- Segment ciblé : {persona_label} · Priorité : {risk_label} (effectif segment : {seg_row.get('players_count', 0)}, mise moyenne : {seg_row.get('avg_bet_usd', 0)} {tenant['currency']})
+- Cibles éligibles (hors RG) dans cette campagne : {eligible_targets_count}
 - Total joueurs exclus pour drapeau Jeu Responsable (RG) sur la marque : {excluded_rg}
 - Top 3 déclencheurs de départ mesurés : {', '.join(top_drivers) or 'inactivité, échecs paiement, satisfaction'}
 - Levier validé : {req.lever}
-- {promo_instruction}
+{chosen_match_note}- {promo_instruction}
 
 <sports_market_data>
 {chr(10).join(match_lines)}
@@ -161,7 +222,8 @@ Rédige le MarketingBriefV2 complet pour cette enseigne :
 
     # Garde-fous stricts : ne jamais laisser le LLM altérer les compteurs SQL ou laisser une URL .local
     brief.brand_name = str(tenant["name"])
-    brief.eligible_critical_players = eligible_critical
+    brief.target_segment = f"{persona_label} · {risk_label}"
+    brief.eligible_critical_players = eligible_targets_count
     brief.responsible_gambling_excluded_count = excluded_rg
 
     sms_clean = " ".join(brief.sms_draft.sms_text.split())
@@ -191,12 +253,14 @@ Rédige le MarketingBriefV2 complet pour cette enseigne :
 
     out_dir = (exports_root or EXPORTS_DIR) / clean_slug
     out_dir.mkdir(parents=True, exist_ok=True)
-    stem = f"{_utc_stamp()}_{_slugify(req.target_persona)}"
+    stem = f"{_utc_stamp()}_{_slugify(persona_label)}"
     pdf_path = out_dir / f"{stem}.pdf"
     excel_path = out_dir / f"{stem}_cibles.xlsx"
 
     kpi_meta = {
-        "target_segment": req.target_persona,
+        "target_segment": brief.target_segment,
+        "risk_scope": req.risk_scope,
+        "segment_excluded_rg": segment_excluded_rg,
         "monthly_ggr_at_risk_usd": monthly_ggr_risk,
         "excluded_rg": excluded_rg,
         "top_drivers": top_drivers,
@@ -204,7 +268,6 @@ Rédige le MarketingBriefV2 complet pour cette enseigne :
     }
     export_brief_to_pdf(brief=brief, output_path=pdf_path, brand_meta=tenant, kpi_meta=kpi_meta)
 
-    export_rows = critical_targets or all_targets["targets"]
     export_targets_to_excel(
         targets=export_rows,
         output_path=excel_path,

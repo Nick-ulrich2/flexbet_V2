@@ -57,7 +57,9 @@ class MarketingBriefV2(BaseModel):
 
 
 class CampaignGenerateRequest(BaseModel):
-    target_persona: str = Field(min_length=2, max_length=120)
+    target_persona: str = Field(default="ALL", min_length=2, max_length=120)
+    risk_scope: Literal["Critique", "Modéré", "at_risk"] = "Critique"
+    featured_match_id: str | None = Field(default=None, max_length=120)
     lever: str = Field(default="Réactivation Match Phare & Rétention", min_length=2, max_length=120)
     promo_note: str | None = Field(default=None, max_length=200)
     use_prod_fallback: bool = False

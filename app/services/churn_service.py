@@ -255,9 +255,10 @@ def get_churn_summary(db_target: str | Path, tenant_slug: str) -> dict[str, Any]
                 AVG(churn_risk_pct) AS avg_risk_pct,
                 AVG(avg_bet_usd) AS avg_bet_usd,
                 AVG(total_stake_usd) AS avg_stake_usd,
-                SUM(CASE WHEN risk_level = 'Critique' THEN 1 ELSE 0 END) AS critical_count,
-                SUM(CASE WHEN risk_level = 'Modéré' THEN 1 ELSE 0 END) AS moderate_count,
-                SUM(CASE WHEN risk_level = 'Faible' THEN 1 ELSE 0 END) AS low_count
+                SUM(CASE WHEN responsible_gambling_flag = 0 AND risk_level = 'Critique' THEN 1 ELSE 0 END) AS critical_count,
+                SUM(CASE WHEN responsible_gambling_flag = 0 AND risk_level = 'Modéré' THEN 1 ELSE 0 END) AS moderate_count,
+                SUM(CASE WHEN responsible_gambling_flag = 0 AND risk_level = 'Faible' THEN 1 ELSE 0 END) AS low_count,
+                SUM(CASE WHEN responsible_gambling_flag = 1 THEN 1 ELSE 0 END) AS excluded_rg_count
             FROM player_churn_scores
             WHERE tenant_id = ?
             GROUP BY persona
@@ -286,6 +287,7 @@ def get_churn_summary(db_target: str | Path, tenant_slug: str) -> dict[str, Any]
             "critical_count": int(r["critical_count"] or 0),
             "moderate_count": int(r["moderate_count"] or 0),
             "low_count": int(r["low_count"] or 0),
+            "excluded_rg_count": int(r["excluded_rg_count"] or 0),
         }
         for r in persona_rows
     ]
@@ -424,6 +426,57 @@ def list_churn_targets(
             for r in rows
         ],
     }
+
+
+def fetch_all_churn_targets(
+    db_target: str | Path,
+    tenant_slug: str,
+    exclude_rg: bool = True,
+    only_rg: bool = False,
+    risk_level: str | None = None,
+    persona: str | None = None,
+) -> list[dict[str, Any]]:
+    """Retourne l'intégralité des cibles correspondantes (sans troncature à 200) pour campagnes/exports."""
+    with get_connection(db_target) as conn:
+        tenant = _resolve_tenant(conn, tenant_slug)
+        where_sql, params = _build_targets_where(
+            tenant["id"],
+            exclude_rg=exclude_rg,
+            only_rg=only_rg,
+            risk_level=risk_level,
+            persona=persona,
+        )
+        rows = conn.execute(
+            f"""
+            SELECT player_ref, persona, risk_level, churn_risk_pct, predicted_horizon,
+                   top_reasons_json, avg_bet_usd, total_stake_usd,
+                   days_since_last_activity, payment_failures, payment_method,
+                   responsible_gambling_flag, scored_at_utc
+            FROM player_churn_scores
+            WHERE {where_sql}
+            ORDER BY churn_risk_pct DESC, total_stake_usd DESC
+            """,
+            tuple(params),
+        ).fetchall()
+
+    return [
+        {
+            "player_ref": r["player_ref"],
+            "persona": r["persona"],
+            "risk_level": r["risk_level"],
+            "churn_risk_pct": r["churn_risk_pct"],
+            "predicted_horizon": r["predicted_horizon"],
+            "top_reasons": json.loads(r["top_reasons_json"] or "[]"),
+            "avg_bet_usd": r["avg_bet_usd"],
+            "total_stake_usd": r["total_stake_usd"],
+            "days_since_last_activity": r["days_since_last_activity"],
+            "payment_failures": r["payment_failures"],
+            "payment_method": r["payment_method"],
+            "responsible_gambling_flag": bool(r["responsible_gambling_flag"]),
+            "scored_at_utc": r["scored_at_utc"],
+        }
+        for r in rows
+    ]
 
 
 def export_churn_targets_csv(

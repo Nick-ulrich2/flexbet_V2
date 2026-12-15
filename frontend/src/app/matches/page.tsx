@@ -740,7 +740,9 @@ export default function MatchesPage() {
 
                         <td className="py-3.5 pl-3 text-right whitespace-nowrap">
                           <Link
-                            href={`/campaigns?match=${encodeURIComponent(matchLabel)}`}
+                            href={`/campaigns?mode=new&matchId=${encodeURIComponent(
+                              match.external_match_id
+                            )}&match=${encodeURIComponent(matchLabel)}`}
                             className="inline-flex items-center gap-1 text-xs font-semibold text-[#B10036] hover:underline"
                           >
                             <span>Utiliser pour un SMS</span>

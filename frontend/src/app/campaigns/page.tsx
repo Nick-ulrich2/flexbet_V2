@@ -4,15 +4,21 @@ import { useRouter } from "next/navigation";
 import { useEffect, useMemo, useState } from "react";
 import {
   AlertTriangle,
+  Calendar,
   Check,
   CheckCircle2,
   Copy,
   FileSpreadsheet,
   FileText,
+  FolderOpen,
   Loader2,
+  Plus,
   Save,
+  Search,
   ShieldCheck,
   Sparkles,
+  Trophy,
+  Users,
 } from "lucide-react";
 
 import { AppShell } from "@/components/layout/AppShell";
@@ -21,24 +27,64 @@ import {
   downloadCampaignExport,
   fetchCampaigns,
   fetchChurnSummary,
+  fetchMarketSnapshot,
   generateCampaign,
   updateCampaignSms,
 } from "@/lib/api";
 import { clearSession, readSession, type StoredSession } from "@/lib/session";
-import type { CampaignItem, PersonaSummary } from "@/lib/types";
+import type {
+  CampaignItem,
+  ChurnSummary,
+  MarketMatch,
+  PersonaSummary,
+} from "@/lib/types";
+
+type ViewTab = "new" | "list";
+type RiskScope = "Critique" | "Modéré" | "at_risk";
+type MatchChoiceMode = "auto" | "pick";
 
 const PROMO_TAG = "[Ajouter promo/offre dispo sur la plateforme si nécessaire]";
+
+function formatCount(val: number): string {
+  return val.toLocaleString("fr-FR");
+}
+
+function formatShortDate(iso: string | null | undefined): string {
+  if (!iso) return "";
+  const parsed = new Date(iso);
+  if (Number.isNaN(parsed.getTime())) return "";
+  return parsed.toLocaleDateString("fr-FR", {
+    day: "2-digit",
+    month: "short",
+    hour: "2-digit",
+    minute: "2-digit",
+  });
+}
 
 export default function CampaignsPage() {
   const router = useRouter();
   const [session, setSession] = useState<StoredSession | null>(null);
+  const [summary, setSummary] = useState<ChurnSummary | null>(null);
   const [personas, setPersonas] = useState<PersonaSummary[]>([]);
+  const [matches, setMatches] = useState<MarketMatch[]>([]);
   const [campaigns, setCampaigns] = useState<CampaignItem[]>([]);
+
+  const [activeTab, setActiveTab] = useState<ViewTab>("list");
   const [selectedId, setSelectedId] = useState<string>("");
 
-  const [targetPersona, setTargetPersona] = useState<string>("");
-  const [lever, setLever] = useState<string>("Réactivation Match Phare & Rétention");
+  // Étape 1 : Qui contacter ?
+  const [targetPersona, setTargetPersona] = useState<string>("ALL");
+  const [riskScope, setRiskScope] = useState<RiskScope>("Critique");
+
+  // Étape 2 : Quel match ?
+  const [matchMode, setMatchMode] = useState<MatchChoiceMode>("auto");
+  const [matchQuery, setMatchQuery] = useState<string>("");
+  const [selectedMatchId, setSelectedMatchId] = useState<string>("");
+
+  // Étape 3 : Offre / promo facultative
   const [promoNote, setPromoNote] = useState<string>("");
+
+  // Éditeur SMS (Vue Mes campagnes)
   const [editableSms, setEditableSms] = useState<string>("");
 
   const [loading, setLoading] = useState<boolean>(true);
@@ -61,41 +107,80 @@ export default function CampaignsPage() {
     }
 
     const params = new URLSearchParams(window.location.search);
-    const matchFromUrl = params.get("match");
-    const personaFromUrl = params.get("persona") || undefined;
+    const modeParam = params.get("mode");
+    const personaParam = params.get("persona");
+    const riskParam = params.get("risk");
+    const matchIdParam = params.get("matchId");
+    const matchLabelParam = params.get("match");
 
     let cancelled = false;
     async function init(activeSession: StoredSession) {
       try {
-        const [sum, list] = await Promise.all([
+        const [sum, list, mkt] = await Promise.all([
           fetchChurnSummary(activeSession.tenant.slug, activeSession.token),
           fetchCampaigns(activeSession.tenant.slug, activeSession.token),
+          fetchMarketSnapshot(activeSession.tenant.slug, activeSession.token, 1000).catch(
+            () => null
+          ),
         ]);
         if (cancelled) return;
+
         setSession(activeSession);
-        if (matchFromUrl) {
-          setLever(`Réactivation sur l'affiche : ${matchFromUrl}`);
-        }
+        setSummary(sum);
         const segs = sum.by_persona ?? [];
         setPersonas(segs);
-        setTargetPersona((prev) => {
-          if (personaFromUrl && segs.some((p) => p.persona === personaFromUrl)) {
-            return personaFromUrl;
+
+        const loadedMatches = mkt?.matches ?? [];
+        setMatches(loadedMatches);
+
+        // Pré-remplissage depuis Page 2 (?persona=...&risk=...)
+        if (personaParam) {
+          if (personaParam.toUpperCase() === "ALL") {
+            setTargetPersona("ALL");
+          } else if (segs.some((p) => p.persona === personaParam)) {
+            setTargetPersona(personaParam);
           }
-          if (prev && segs.some((p) => p.persona === prev)) return prev;
-          return segs[0]?.persona ?? "";
-        });
+        }
+        if (
+          riskParam === "Critique" ||
+          riskParam === "Modéré" ||
+          riskParam === "at_risk"
+        ) {
+          setRiskScope(riskParam);
+        }
+
+        // Pré-remplissage depuis Page 3 (?matchId=...&match=...)
+        if (matchIdParam || matchLabelParam) {
+          const found = loadedMatches.find(
+            (m) =>
+              (matchIdParam && m.external_match_id === matchIdParam) ||
+              (matchLabelParam &&
+                `${m.home_team} vs ${m.away_team}`.toLowerCase() ===
+                  matchLabelParam.toLowerCase())
+          );
+          if (found) {
+            setMatchMode("pick");
+            setSelectedMatchId(found.external_match_id);
+          } else if (matchLabelParam) {
+            setMatchMode("pick");
+            setMatchQuery(matchLabelParam);
+          }
+        } else if (loadedMatches.length > 0) {
+          setSelectedMatchId(loadedMatches[0].external_match_id);
+        }
 
         const items = list.campaigns ?? [];
         setCampaigns(items);
         if (items.length > 0) {
-          setSelectedId((prev) =>
-            prev && items.some((c) => c.campaign_id === prev)
-              ? prev
-              : items[0].campaign_id
-          );
-          setEditableSms((prev) => prev || items[0].sms_text || "");
+          setSelectedId(items[0].campaign_id);
+          setEditableSms(items[0].sms_text || "");
         }
+
+        const openNew =
+          modeParam === "new" ||
+          Boolean(matchIdParam || matchLabelParam || personaParam) ||
+          items.length === 0;
+        setActiveTab(openNew ? "new" : "list");
       } catch (err) {
         if (
           err instanceof ApiError &&
@@ -128,6 +213,59 @@ export default function CampaignsPage() {
     };
   }, [router]);
 
+  // Calculs exacts alignés à 100 % sur la Page 2 (hors joueurs protégés)
+  const audienceCounts = useMemo(() => {
+    const scopeRows =
+      targetPersona === "ALL"
+        ? personas
+        : personas.filter((p) => p.persona === targetPersona);
+
+    let urgent = 0;
+    let moderate = 0;
+    let segmentExcludedRg = 0;
+    for (const p of scopeRows) {
+      urgent += p.critical_count ?? 0;
+      moderate += p.moderate_count ?? 0;
+      segmentExcludedRg += p.excluded_rg_count ?? 0;
+    }
+    return {
+      urgent,
+      moderate,
+      atRisk: urgent + moderate,
+      segmentExcludedRg,
+      brandExcludedRg: summary?.totals.excluded_rg ?? segmentExcludedRg,
+    };
+  }, [personas, targetPersona, summary]);
+
+  const selectedAudienceCount =
+    riskScope === "Critique"
+      ? audienceCounts.urgent
+      : riskScope === "Modéré"
+        ? audienceCounts.moderate
+        : audienceCounts.atRisk;
+
+  const filteredMatches = useMemo(() => {
+    const q = matchQuery.trim().toLowerCase();
+    if (!q) return matches.slice(0, 80);
+    return matches
+      .filter(
+        (m) =>
+          m.home_team.toLowerCase().includes(q) ||
+          m.away_team.toLowerCase().includes(q) ||
+          m.competition.toLowerCase().includes(q)
+      )
+      .slice(0, 80);
+  }, [matches, matchQuery]);
+
+  const chosenMatch = useMemo(() => {
+    if (matchMode !== "pick") return null;
+    return (
+      matches.find((m) => m.external_match_id === selectedMatchId) ??
+      filteredMatches[0] ??
+      null
+    );
+  }, [matchMode, matches, selectedMatchId, filteredMatches]);
+
   const selectedCampaign = useMemo(
     () => campaigns.find((c) => c.campaign_id === selectedId) ?? null,
     [campaigns, selectedId]
@@ -141,13 +279,27 @@ export default function CampaignsPage() {
 
   async function handleGenerate(event: React.FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    if (!session || !targetPersona) {
+    if (!session || personas.length === 0) {
       setFeedback({
         type: "error",
         text: "Importez d'abord une liste de joueurs sur la Vue d'ensemble avant de générer une campagne.",
       });
       return;
     }
+    if (selectedAudienceCount === 0) {
+      setFeedback({
+        type: "error",
+        text: "Aucun joueur contactable ne correspond à cette sélection. Choisissez une autre priorité ou «Tous les profils».",
+      });
+      return;
+    }
+
+    const leverText =
+      chosenMatch !== null
+        ? `Réactivation sur ${chosenMatch.home_team} vs ${chosenMatch.away_team} (${chosenMatch.competition})`
+        : riskScope === "Modéré"
+          ? "Fidélisation préventive avant décrochage"
+          : "Réactivation urgente sur les grands matchs du moment";
 
     setGenerating(true);
     setFeedback(null);
@@ -156,8 +308,10 @@ export default function CampaignsPage() {
         session.tenant.slug,
         session.token,
         {
-          target_persona: targetPersona,
-          lever: lever.trim() || "Réactivation Match Phare & Rétention",
+          target_persona: targetPersona || "ALL",
+          risk_scope: riskScope,
+          featured_match_id: chosenMatch?.external_match_id,
+          lever: leverText,
           promo_note: promoNote.trim() || undefined,
           use_prod_fallback: false,
         }
@@ -181,9 +335,13 @@ export default function CampaignsPage() {
       setCampaigns((prev) => [newItem, ...prev]);
       setSelectedId(newItem.campaign_id);
       setEditableSms(newItem.sms_text);
+      setActiveTab("list");
+      setCopied(false);
       setFeedback({
         type: "success",
-        text: `Plan marketing, SMS et fichiers PDF / Excel prêts (${created.exported_targets_count} joueurs ciblés).`,
+        text: `Campagne prête : SMS rédigé + ${formatCount(
+          created.exported_targets_count
+        )} joueurs dans l'Excel (joueurs protégés exclus).`,
       });
     } catch (err) {
       setFeedback({
@@ -303,14 +461,45 @@ export default function CampaignsPage() {
 
   return (
     <AppShell tenant={session.tenant} user={session.user} token={session.token}>
-      <div className="mb-7">
-        <h1 className="font-serif text-3xl sm:text-[2.2rem] font-semibold tracking-[-0.02em] text-[#121215]">
-          Campagnes &amp; SMS IA
-        </h1>
-        <p className="mt-1 text-sm text-[#6B7280]">
-          Créez le plan marketing et le SMS prêt à copier pour &laquo;
-          {session.tenant.name}&raquo;, puis téléchargez le PDF et l&apos;Excel.
-        </p>
+      {/* En-tête simple avec 2 onglets exclusifs */}
+      <div className="mb-7 flex flex-col gap-4 md:flex-row md:items-center md:justify-between">
+        <div>
+          <h1 className="font-serif text-3xl sm:text-[2.2rem] font-semibold tracking-[-0.02em] text-[#121215]">
+            Campagnes &amp; SMS IA
+          </h1>
+          <p className="mt-1 text-sm text-[#6B7280]">
+            Préparez vos messages SMS et vos listes de joueurs à contacter sur
+            &laquo;{session.tenant.name}&raquo;.
+          </p>
+        </div>
+
+        <div className="inline-flex rounded-xl border border-[#E5E7EB] bg-white p-1 shadow-[0_1px_2px_rgba(18,18,21,0.04)]">
+          <button
+            type="button"
+            onClick={() => setActiveTab("new")}
+            className={`inline-flex cursor-pointer items-center gap-2 rounded-lg px-4 py-2 text-xs sm:text-sm font-semibold transition-colors ${
+              activeTab === "new"
+                ? "bg-[#B10036] text-white"
+                : "text-[#374151] hover:bg-[#F9FAFB]"
+            }`}
+          >
+            <Plus className="h-4 w-4" />
+            <span>Nouvelle campagne</span>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => setActiveTab("list")}
+            className={`inline-flex cursor-pointer items-center gap-2 rounded-lg px-4 py-2 text-xs sm:text-sm font-semibold transition-colors ${
+              activeTab === "list"
+                ? "bg-[#121215] text-white"
+                : "text-[#374151] hover:bg-[#F9FAFB]"
+            }`}
+          >
+            <FolderOpen className="h-4 w-4" />
+            <span>Mes campagnes ({campaigns.length})</span>
+          </button>
+        </div>
       </div>
 
       {feedback && (
@@ -340,85 +529,300 @@ export default function CampaignsPage() {
         </div>
       )}
 
-      <div className="grid grid-cols-1 gap-6 xl:grid-cols-12">
-        {/* Colonne gauche : Générateur + Historique */}
-        <div className="space-y-6 xl:col-span-5">
+      {loading ? (
+        <div className="space-y-4">
+          <div className="h-40 animate-pulse rounded-2xl bg-white border border-[#E5E7EB]" />
+          <div className="h-40 animate-pulse rounded-2xl bg-white border border-[#E5E7EB]" />
+        </div>
+      ) : activeTab === "new" ? (
+        /* ================= VUE 1 : NOUVELLE CAMPAGNE EN 3 ÉTAPES ================= */
+        <form onSubmit={handleGenerate} className="mx-auto max-w-3xl space-y-6">
+          {/* ÉTAPE 1 : QUI CONTACTER */}
           <section className="rounded-2xl border border-[#E5E7EB] bg-white p-5 sm:p-6 shadow-[0_1px_3px_rgba(18,18,21,0.04)]">
-            <h2 className="font-serif text-xl font-semibold text-[#121215]">
-              Nouvelle campagne IA
-            </h2>
-            <p className="mt-1 text-xs text-[#6B7280]">
-              L&apos;assistant rédige le cahier des charges, choisit les matchs
-              du moment et exclut les joueurs protégés.
-            </p>
+            <div className="flex items-center gap-3">
+              <span className="flex h-7 w-7 shrink-0 items-center justify-center rounded-full bg-[#121215] text-xs font-bold text-white">
+                1
+              </span>
+              <div>
+                <h2 className="font-serif text-xl font-semibold text-[#121215]">
+                  Qui voulez-vous contacter ?
+                </h2>
+                <p className="text-xs text-[#6B7280]">
+                  Les chiffres ci-dessous correspondent exactement aux listes de
+                  la Vue d&apos;ensemble.
+                </p>
+              </div>
+            </div>
 
-            <form onSubmit={handleGenerate} className="mt-5 space-y-4">
+            <div className="mt-5 space-y-4">
               <div>
                 <label
                   htmlFor="camp-persona"
                   className="mb-1.5 block text-xs font-semibold text-[#1F2937]"
                 >
-                  Groupe de joueurs ciblé
+                  Profil de joueurs
                 </label>
                 <select
                   id="camp-persona"
                   value={targetPersona}
                   onChange={(e) => setTargetPersona(e.target.value)}
                   disabled={generating || personas.length === 0}
-                  className="w-full rounded-xl border border-[#D1D5DB] bg-white px-3.5 py-2.5 text-xs sm:text-sm text-[#121215] focus:border-[#B10036] focus:outline-none"
+                  className="w-full rounded-xl border border-[#D1D5DB] bg-white px-3.5 py-2.5 text-sm font-medium text-[#121215] focus:border-[#B10036] focus:outline-none"
                 >
                   {personas.length === 0 ? (
-                    <option value="">Aucun groupe analysé</option>
+                    <option value="ALL">Aucun profil analysé</option>
                   ) : (
-                    personas.map((p) => (
-                      <option key={p.persona} value={p.persona}>
-                        {p.persona} ({p.critical_count} urgents ·{" "}
-                        {p.moderate_count} à surveiller)
+                    <>
+                      <option value="ALL">
+                        Tous les profils réunis (
+                        {formatCount(
+                          personas.reduce(
+                            (acc, p) =>
+                              acc + (p.critical_count ?? 0) + (p.moderate_count ?? 0),
+                            0
+                          )
+                        )}{" "}
+                        à risque)
                       </option>
-                    ))
+                      {personas.map((p) => (
+                        <option key={p.persona} value={p.persona}>
+                          {p.persona} ({formatCount(p.critical_count)} urgents ·{" "}
+                          {formatCount(p.moderate_count)} à surveiller)
+                        </option>
+                      ))}
+                    </>
                   )}
                 </select>
               </div>
 
               <div>
-                <label
-                  htmlFor="camp-lever"
-                  className="mb-1.5 block text-xs font-semibold text-[#1F2937]"
-                >
-                  Match ou idée principale du message
-                </label>
-                <input
-                  id="camp-lever"
-                  type="text"
-                  required
-                  value={lever}
-                  onChange={(e) => setLever(e.target.value)}
-                  placeholder="Ex. Réactivation Match Phare & Rétention"
-                  className="w-full rounded-xl border border-[#D1D5DB] bg-white px-3.5 py-2.5 text-xs sm:text-sm text-[#121215] focus:border-[#B10036] focus:outline-none"
-                />
+                <p className="mb-2 text-xs font-semibold text-[#1F2937]">
+                  Niveau de priorité
+                </p>
+                <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
+                  {(
+                    [
+                      {
+                        id: "Critique" as const,
+                        title: "Départs urgents",
+                        desc: "Joueurs prêts à partir bientôt",
+                        count: audienceCounts.urgent,
+                      },
+                      {
+                        id: "Modéré" as const,
+                        title: "À surveiller",
+                        desc: "Signes de baisse récente",
+                        count: audienceCounts.moderate,
+                      },
+                      {
+                        id: "at_risk" as const,
+                        title: "Tous à risque",
+                        desc: "Urgents + À surveiller réunis",
+                        count: audienceCounts.atRisk,
+                      },
+                    ]
+                  ).map((opt) => {
+                    const active = riskScope === opt.id;
+                    return (
+                      <button
+                        key={opt.id}
+                        type="button"
+                        onClick={() => setRiskScope(opt.id)}
+                        className={`flex cursor-pointer flex-col items-start rounded-xl border p-3.5 text-left transition-all ${
+                          active
+                            ? "border-[#B10036] bg-[#B10036]/[0.04] ring-1 ring-[#B10036]"
+                            : "border-[#E5E7EB] bg-[#FCFBFA] hover:border-[#D1D5DB]"
+                        }`}
+                      >
+                        <span className="text-xs font-semibold text-[#121215]">
+                          {opt.title}
+                        </span>
+                        <span className="mt-1 font-serif text-2xl font-semibold text-[#B10036]">
+                          {formatCount(opt.count)}
+                        </span>
+                        <span className="mt-1 text-[11px] text-[#6B7280]">
+                          {opt.desc}
+                        </span>
+                      </button>
+                    );
+                  })}
+                </div>
               </div>
 
-              <div>
-                <label
-                  htmlFor="camp-promo"
-                  className="mb-1.5 block text-xs font-semibold text-[#1F2937]"
-                >
-                  Note sur une promo en cours (optionnel)
-                </label>
-                <input
-                  id="camp-promo"
-                  type="text"
-                  value={promoNote}
-                  onChange={(e) => setPromoNote(e.target.value)}
-                  placeholder="Ex. Bonus 10% dépôt EcoCash ce week-end"
-                  className="w-full rounded-xl border border-[#D1D5DB] bg-white px-3.5 py-2.5 text-xs sm:text-sm text-[#121215] placeholder:text-[#9CA3AF] focus:border-[#B10036] focus:outline-none"
-                />
+              {/* Encadré aperçu cohérence */}
+              <div className="flex flex-col gap-2 rounded-xl border border-emerald-200 bg-emerald-50/70 px-4 py-3 text-xs text-emerald-950 sm:flex-row sm:items-center sm:justify-between">
+                <div className="flex items-center gap-2">
+                  <Users className="h-4 w-4 shrink-0 text-emerald-700" />
+                  <span>
+                    <strong className="text-sm">
+                      {formatCount(selectedAudienceCount)} joueurs
+                    </strong>{" "}
+                    seront exportés dans votre fichier Excel pour recevoir le SMS.
+                  </span>
+                </div>
+                <span className="inline-flex items-center gap-1.5 text-[11px] font-medium text-emerald-800">
+                  <ShieldCheck className="h-3.5 w-3.5 shrink-0" />
+                  {formatCount(audienceCounts.segmentExcludedRg)} joueurs protégés
+                  exclus
+                </span>
               </div>
+            </div>
+          </section>
+
+          {/* ÉTAPE 2 : QUEL MATCH METTRE EN AVANT */}
+          <section className="rounded-2xl border border-[#E5E7EB] bg-white p-5 sm:p-6 shadow-[0_1px_3px_rgba(18,18,21,0.04)]">
+            <div className="flex items-center gap-3">
+              <span className="flex h-7 w-7 shrink-0 items-center justify-center rounded-full bg-[#121215] text-xs font-bold text-white">
+                2
+              </span>
+              <div>
+                <h2 className="font-serif text-xl font-semibold text-[#121215]">
+                  Quel match mettre en avant ?
+                </h2>
+                <p className="text-xs text-[#6B7280]">
+                  L&apos;IA mentionne le match et ses vraies cotes pour donner
+                  envie au joueur de revenir.
+                </p>
+              </div>
+            </div>
+
+            <div className="mt-4 flex flex-wrap gap-2.5">
+              <button
+                type="button"
+                onClick={() => setMatchMode("auto")}
+                className={`cursor-pointer rounded-xl px-4 py-2 text-xs font-semibold transition-colors ${
+                  matchMode === "auto"
+                    ? "bg-[#121215] text-white"
+                    : "border border-[#E5E7EB] bg-[#F9FAFB] text-[#374151] hover:bg-[#F3F4F6]"
+                }`}
+              >
+                Laisser l&apos;IA choisir le meilleur match (recommandé)
+              </button>
+
+              <button
+                type="button"
+                onClick={() => setMatchMode("pick")}
+                className={`cursor-pointer rounded-xl px-4 py-2 text-xs font-semibold transition-colors ${
+                  matchMode === "pick"
+                    ? "bg-[#121215] text-white"
+                    : "border border-[#E5E7EB] bg-[#F9FAFB] text-[#374151] hover:bg-[#F3F4F6]"
+                }`}
+              >
+                Choisir un match précis ({matches.length} disponibles)
+              </button>
+            </div>
+
+            {matchMode === "pick" && (
+              <div className="mt-4 space-y-3 rounded-xl border border-[#E5E7EB] bg-[#FCFBFA] p-4">
+                <div className="relative">
+                  <Search
+                    aria-hidden="true"
+                    className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-[#6B7280]"
+                  />
+                  <input
+                    type="search"
+                    value={matchQuery}
+                    onChange={(e) => setMatchQuery(e.target.value)}
+                    placeholder="Rechercher une équipe ou compétition..."
+                    className="w-full rounded-xl border border-[#D1D5DB] bg-white py-2 pl-9 pr-3 text-xs sm:text-sm text-[#121215] placeholder:text-[#9CA3AF] focus:border-[#B10036] focus:outline-none"
+                  />
+                </div>
+
+                {filteredMatches.length === 0 ? (
+                  <p className="text-xs text-[#6B7280]">
+                    Aucun match trouvé pour cette recherche. Essayez un autre
+                    nom d&apos;équipe ou passez en mode automatique.
+                  </p>
+                ) : (
+                  <select
+                    aria-label="Sélectionner un match"
+                    value={chosenMatch?.external_match_id ?? ""}
+                    onChange={(e) => setSelectedMatchId(e.target.value)}
+                    className="w-full rounded-xl border border-[#D1D5DB] bg-white px-3 py-2.5 text-xs sm:text-sm font-medium text-[#121215] focus:border-[#B10036] focus:outline-none"
+                  >
+                    {filteredMatches.map((m) => {
+                      const statusTag =
+                        m.match_status === "live" ? "[EN DIRECT] " : "";
+                      const oddsText = m.odds?.["1"]
+                        ? ` · Cotes ${m.odds["1"]} / ${m.odds.X ?? "—"} / ${
+                            m.odds["2"] ?? "—"
+                          }`
+                        : "";
+                      return (
+                        <option
+                          key={m.external_match_id}
+                          value={m.external_match_id}
+                        >
+                          {statusTag}
+                          {m.home_team} vs {m.away_team} ({m.competition})
+                          {oddsText}
+                        </option>
+                      );
+                    })}
+                  </select>
+                )}
+
+                {chosenMatch && (
+                  <div className="flex items-center gap-2 text-xs text-[#4B5563]">
+                    <Trophy className="h-3.5 w-3.5 text-[#B10036]" />
+                    <span>
+                      Match sélectionné :{" "}
+                      <strong className="text-[#121215]">
+                        {chosenMatch.home_team} vs {chosenMatch.away_team}
+                      </strong>{" "}
+                      ({chosenMatch.competition})
+                    </span>
+                  </div>
+                )}
+              </div>
+            )}
+          </section>
+
+          {/* ÉTAPE 3 : PROMO FACULTATIVE + BOUTON GÉNÉRER */}
+          <section className="rounded-2xl border border-[#E5E7EB] bg-white p-5 sm:p-6 shadow-[0_1px_3px_rgba(18,18,21,0.04)]">
+            <div className="flex items-center gap-3">
+              <span className="flex h-7 w-7 shrink-0 items-center justify-center rounded-full bg-[#121215] text-xs font-bold text-white">
+                3
+              </span>
+              <div>
+                <h2 className="font-serif text-xl font-semibold text-[#121215]">
+                  Avez-vous une offre ou promo à mentionner ?{" "}
+                  <span className="font-sans text-xs font-normal text-[#6B7280]">
+                    (facultatif)
+                  </span>
+                </h2>
+                <p className="text-xs text-[#6B7280]">
+                  Si vous laissez ce champ vide, l&apos;IA mettra un petit repère
+                  dans le SMS pour que vous puissiez ajouter une promo plus tard.
+                </p>
+              </div>
+            </div>
+
+            <div className="mt-4">
+              <input
+                id="camp-promo"
+                type="text"
+                value={promoNote}
+                onChange={(e) => setPromoNote(e.target.value)}
+                placeholder="Ex. Bonus 10% sur votre prochain dépôt aujourd'hui"
+                className="w-full rounded-xl border border-[#D1D5DB] bg-[#FCFBFA] px-3.5 py-2.5 text-sm text-[#121215] placeholder:text-[#9CA3AF] focus:border-[#B10036] focus:bg-white focus:outline-none"
+              />
+            </div>
+
+            <div className="mt-6 flex flex-col gap-3 border-t border-[#E5E7EB] pt-5 sm:flex-row sm:items-center sm:justify-between">
+              <p className="text-xs text-[#6B7280]">
+                L&apos;IA génère le SMS, le plan PDF et votre liste Excel prête à
+                utiliser.
+              </p>
 
               <button
                 type="submit"
-                disabled={generating || personas.length === 0}
-                className="flex w-full cursor-pointer items-center justify-center gap-2 rounded-xl bg-[#B10036] px-4 py-3 text-sm font-semibold text-white shadow-[0_8px_20px_-8px_rgba(177,0,54,0.65)] transition-colors hover:bg-[#8E002B] disabled:cursor-not-allowed disabled:opacity-60"
+                disabled={
+                  generating ||
+                  personas.length === 0 ||
+                  selectedAudienceCount === 0
+                }
+                className="inline-flex cursor-pointer items-center justify-center gap-2 rounded-xl bg-[#B10036] px-6 py-3 text-sm font-semibold text-white shadow-[0_8px_20px_-8px_rgba(177,0,54,0.65)] transition-colors hover:bg-[#8E002B] disabled:cursor-not-allowed disabled:opacity-60"
               >
                 {generating ? (
                   <Loader2 className="h-4 w-4 animate-spin" />
@@ -427,94 +831,104 @@ export default function CampaignsPage() {
                 )}
                 <span>
                   {generating
-                    ? "Génération en cours..."
-                    : "Générer le plan & le SMS"}
+                    ? "Rédaction du SMS en cours..."
+                    : `Générer mon SMS et ma liste (${formatCount(
+                        selectedAudienceCount
+                      )} joueurs)`}
                 </span>
               </button>
-            </form>
+            </div>
           </section>
-
-          <section className="rounded-2xl border border-[#E5E7EB] bg-white p-5 sm:p-6 shadow-[0_1px_3px_rgba(18,18,21,0.04)]">
-            <h2 className="font-serif text-lg font-semibold text-[#121215]">
-              Campagnes récentes
-            </h2>
-            {loading ? (
-              <div className="mt-4 space-y-2.5">
-                <div className="h-14 animate-pulse rounded-xl bg-[#F3F4F6]" />
-                <div className="h-14 animate-pulse rounded-xl bg-[#F3F4F6]" />
-              </div>
-            ) : campaigns.length === 0 ? (
-              <p className="mt-3 text-xs text-[#6B7280]">
-                Aucune campagne créée pour le moment sur cette plateforme.
-              </p>
-            ) : (
-              <ul className="mt-4 space-y-2.5">
-                {campaigns.map((item) => {
-                  const active = item.campaign_id === selectedId;
+        </form>
+      ) : campaigns.length === 0 ? (
+        /* ================= AUCUNE CAMPAGNE POUR L'INSTANT ================= */
+        <section className="mx-auto max-w-2xl rounded-2xl border border-dashed border-[#D1D5DB] bg-white p-10 text-center">
+          <Sparkles className="mx-auto h-8 w-8 text-[#B10036]" />
+          <h2 className="mt-3 font-serif text-xl font-semibold text-[#121215]">
+            Aucune campagne créée pour le moment
+          </h2>
+          <p className="mx-auto mt-2 max-w-md text-xs sm:text-sm text-[#6B7280]">
+            Créez votre première campagne en 3 étapes pour obtenir un SMS prêt à
+            envoyer et votre fichier Excel de joueurs.
+          </p>
+          <button
+            type="button"
+            onClick={() => setActiveTab("new")}
+            className="mt-5 inline-flex cursor-pointer items-center gap-2 rounded-xl bg-[#B10036] px-5 py-2.5 text-sm font-semibold text-white hover:bg-[#8E002B]"
+          >
+            <Plus className="h-4 w-4" />
+            <span>Créer ma première campagne</span>
+          </button>
+        </section>
+      ) : (
+        /* ================= VUE 2 : MES CAMPAGNES (LECTURE CLAIRE) ================= */
+        <div className="mx-auto max-w-4xl space-y-6">
+          {/* Sélecteur propre de campagne */}
+          <div className="flex flex-col gap-3 rounded-2xl border border-[#E5E7EB] bg-white p-4 sm:flex-row sm:items-center sm:justify-between shadow-[0_1px_3px_rgba(18,18,21,0.04)]">
+            <div className="flex flex-1 items-center gap-3">
+              <Calendar className="h-4 w-4 shrink-0 text-[#6B7280]" />
+              <select
+                aria-label="Choisir une campagne enregistrée"
+                value={selectedCampaign?.campaign_id ?? ""}
+                onChange={(e) => {
+                  const found = campaigns.find(
+                    (c) => c.campaign_id === e.target.value
+                  );
+                  if (found) selectCampaign(found);
+                }}
+                className="w-full rounded-xl border border-[#D1D5DB] bg-[#FCFBFA] px-3 py-2 text-xs sm:text-sm font-semibold text-[#121215] focus:border-[#B10036] focus:bg-white focus:outline-none"
+              >
+                {campaigns.map((c) => {
+                  const dt = formatShortDate(c.created_at_utc);
                   return (
-                    <li key={item.campaign_id}>
-                      <button
-                        type="button"
-                        onClick={() => selectCampaign(item)}
-                        className={`w-full cursor-pointer rounded-xl border p-3.5 text-left transition-colors ${
-                          active
-                            ? "border-[#B10036] bg-[#B10036]/[0.04]"
-                            : "border-[#E5E7EB] bg-[#FCFBFA] hover:border-[#D1D5DB]"
-                        }`}
-                      >
-                        <p className="text-xs sm:text-sm font-semibold text-[#121215]">
-                          {item.title}
-                        </p>
-                        <p className="mt-1 text-[11px] text-[#6B7280]">
-                          {item.target_segment} · {item.exported_targets_count}{" "}
-                          cibles exportées
-                        </p>
-                      </button>
-                    </li>
+                    <option key={c.campaign_id} value={c.campaign_id}>
+                      {dt ? `${dt} · ` : ""}
+                      {c.title} ({formatCount(c.exported_targets_count)} joueurs)
+                    </option>
                   );
                 })}
-              </ul>
-            )}
-          </section>
-        </div>
+              </select>
+            </div>
 
-        {/* Colonne droite : SMS modifiable + PDF/Excel + Plan marketing */}
-        <div className="space-y-6 xl:col-span-7">
-          {!selectedCampaign ? (
-            <section className="rounded-2xl border border-dashed border-[#D1D5DB] bg-white p-10 text-center">
-              <Sparkles className="mx-auto h-7 w-7 text-[#B10036]" />
-              <h2 className="mt-3 font-serif text-xl font-semibold text-[#121215]">
-                Prêt à créer votre campagne
-              </h2>
-              <p className="mx-auto mt-2 max-w-md text-xs sm:text-sm text-[#6B7280]">
-                Choisissez un groupe de joueurs à gauche puis cliquez sur
-                &laquo;Générer le plan &amp; le SMS&raquo; pour voir le résultat
-                ici.
-              </p>
-            </section>
-          ) : (
+            <button
+              type="button"
+              onClick={() => setActiveTab("new")}
+              className="inline-flex cursor-pointer items-center justify-center gap-1.5 rounded-xl bg-[#B10036] px-4 py-2 text-xs font-semibold text-white hover:bg-[#8E002B]"
+            >
+              <Plus className="h-3.5 w-3.5" />
+              <span>Nouvelle campagne</span>
+            </button>
+          </div>
+
+          {selectedCampaign && (
             <>
-              {/* Barre titre + boutons PDF & Excel */}
+              {/* CARTE 1 : RÉSUMÉ & TÉLÉCHARGEMENTS */}
               <section className="rounded-2xl border border-[#E5E7EB] bg-white p-5 sm:p-6 shadow-[0_1px_3px_rgba(18,18,21,0.04)]">
                 <div className="flex flex-col gap-4 sm:flex-row sm:items-start sm:justify-between">
                   <div>
-                    <span className="inline-flex items-center gap-1.5 rounded-full bg-emerald-50 px-2.5 py-1 text-[11px] font-semibold text-emerald-800">
-                      <ShieldCheck className="h-3.5 w-3.5" />
-                      Joueurs protégés exclus (
-                      {selectedCampaign.brief
-                        ?.responsible_gambling_excluded_count ?? 0}
-                      )
-                    </span>
-                    <h2 className="mt-2 font-serif text-2xl font-semibold text-[#121215]">
+                    <div className="flex flex-wrap items-center gap-2">
+                      <span className="inline-flex items-center gap-1.5 rounded-full bg-emerald-50 px-2.5 py-1 text-[11px] font-semibold text-emerald-800">
+                        <ShieldCheck className="h-3.5 w-3.5" />
+                        {formatCount(
+                          selectedCampaign.brief
+                            ?.responsible_gambling_excluded_count ?? 0
+                        )}{" "}
+                        joueurs protégés exclus
+                      </span>
+                      <span className="inline-flex items-center gap-1.5 rounded-full border border-[#E5E7EB] bg-[#F9FAFB] px-2.5 py-1 text-[11px] font-semibold text-[#121215]">
+                        {formatCount(selectedCampaign.exported_targets_count)}{" "}
+                        joueurs à contacter
+                      </span>
+                    </div>
+
+                    <h2 className="mt-2.5 font-serif text-2xl font-semibold text-[#121215]">
                       {selectedCampaign.title}
                     </h2>
                     <p className="mt-1 text-xs text-[#6B7280]">
-                      Groupe ciblé :{" "}
+                      Cible :{" "}
                       <strong className="text-[#121215]">
                         {selectedCampaign.target_segment}
-                      </strong>{" "}
-                      · {selectedCampaign.exported_targets_count} cibles dans
-                      l&apos;Excel
+                      </strong>
                     </p>
                   </div>
 
@@ -530,7 +944,7 @@ export default function CampaignsPage() {
                       ) : (
                         <FileText className="h-3.5 w-3.5 text-[#B10036]" />
                       )}
-                      <span>Télécharger PDF</span>
+                      <span>Télécharger le plan (PDF)</span>
                     </button>
 
                     <button
@@ -544,13 +958,13 @@ export default function CampaignsPage() {
                       ) : (
                         <FileSpreadsheet className="h-3.5 w-3.5 text-emerald-700" />
                       )}
-                      <span>Télécharger Excel (RG exclus)</span>
+                      <span>Télécharger la liste (Excel)</span>
                     </button>
                   </div>
                 </div>
               </section>
 
-              {/* Éditeur SMS modifiable */}
+              {/* CARTE 2 : SMS PRÊT À ENVOYER */}
               <section className="rounded-2xl border border-[#E5E7EB] bg-white p-5 sm:p-6 shadow-[0_1px_3px_rgba(18,18,21,0.04)]">
                 <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
                   <div>
@@ -558,21 +972,21 @@ export default function CampaignsPage() {
                       SMS prêt à envoyer
                     </h3>
                     <p className="text-xs text-[#6B7280]">
-                      Modifiable librement avant de l&apos;envoyer à vos joueurs
+                      Modifiez le texte si besoin, enregistrez, puis copiez-le
+                      dans votre outil d&apos;envoi SMS.
                     </p>
                   </div>
 
                   <span className="rounded-full border border-[#E5E7EB] bg-[#F9FAFB] px-3 py-1 text-xs font-medium text-[#374151] tabular-nums">
-                    {smsCharCount} / 160 caractères · {smsSegments} segment(s)
-                    SMS
+                    {smsCharCount} / 160 caractères · {smsSegments} SMS
                   </span>
                 </div>
 
                 {hasPromoTag && (
                   <p className="mb-3 rounded-xl border border-amber-200 bg-amber-50 px-3.5 py-2 text-xs text-amber-900">
-                    Pensez à remplacer la mention{" "}
-                    <strong>{PROMO_TAG}</strong> par le lien ou code promo de
-                    votre plateforme si vous souhaitez en offrir un.
+                    Pensez à remplacer{" "}
+                    <strong>{PROMO_TAG}</strong> par votre code promo ou à
+                    effacer cette mention avant l&apos;envoi.
                   </p>
                 )}
 
@@ -609,7 +1023,7 @@ export default function CampaignsPage() {
                         <Save className="h-3.5 w-3.5" />
                       )}
                       <span>
-                        {savingSms ? "Enregistrement..." : "Enregistrer le SMS"}
+                        {savingSms ? "Enregistrement..." : "Enregistrer"}
                       </span>
                     </button>
 
@@ -629,16 +1043,16 @@ export default function CampaignsPage() {
                 </div>
               </section>
 
-              {/* Cahier des charges structuré */}
+              {/* CARTE 3 : PLAN D'ACTION STRUCTURÉ */}
               <section className="rounded-2xl border border-[#E5E7EB] bg-white p-5 sm:p-6 shadow-[0_1px_3px_rgba(18,18,21,0.04)] space-y-5">
                 <h3 className="font-serif text-xl font-semibold text-[#121215]">
-                  Plan d&apos;action marketing
+                  Plan d&apos;action pour l&apos;équipe
                 </h3>
 
-                <div>
-                  <h4 className="text-xs font-semibold uppercase tracking-wide text-[#6B7280]">
-                    Objectif principal
-                  </h4>
+                <div className="rounded-xl border border-[#E5E7EB] bg-[#FCFBFA] p-4">
+                  <p className="text-[11px] font-semibold uppercase tracking-wide text-[#6B7280]">
+                    Objectif
+                  </p>
                   <p className="mt-1 text-sm text-[#121215]">
                     {selectedCampaign.brief?.campaign_objective}
                   </p>
@@ -647,13 +1061,13 @@ export default function CampaignsPage() {
                 {selectedCampaign.brief?.featured_matches?.length > 0 && (
                   <div>
                     <h4 className="text-xs font-semibold uppercase tracking-wide text-[#6B7280]">
-                      Matchs recommandés
+                      Match(s) mis en avant
                     </h4>
-                    <div className="mt-2 grid grid-cols-1 gap-2.5 sm:grid-cols-2">
+                    <div className="mt-2 grid grid-cols-1 gap-3 sm:grid-cols-2">
                       {selectedCampaign.brief.featured_matches.map((m, idx) => (
                         <div
                           key={`${m.match_label}-${idx}`}
-                          className="rounded-xl border border-[#E5E7EB] bg-[#FCFBFA] p-3 text-xs"
+                          className="rounded-xl border border-[#E5E7EB] bg-[#FCFBFA] p-3.5 text-xs"
                         >
                           <p className="font-semibold text-[#121215]">
                             {m.match_label}
@@ -673,20 +1087,20 @@ export default function CampaignsPage() {
                 <div className="grid grid-cols-1 gap-5 sm:grid-cols-2">
                   <div>
                     <h4 className="text-xs font-semibold uppercase tracking-wide text-[#6B7280]">
-                      Étapes pour l&apos;équipe
+                      Étapes à suivre
                     </h4>
-                    <ul className="mt-2 list-disc space-y-1.5 pl-4 text-xs text-[#374151]">
+                    <ol className="mt-2 list-decimal space-y-1.5 pl-4 text-xs text-[#374151]">
                       {(
                         selectedCampaign.brief?.operational_instructions ?? []
                       ).map((step, i) => (
                         <li key={i}>{step}</li>
                       ))}
-                    </ul>
+                    </ol>
                   </div>
 
                   <div>
                     <h4 className="text-xs font-semibold uppercase tracking-wide text-[#6B7280]">
-                      Règles de sécurité &amp; paiements
+                      Règles &amp; paiements locaux
                     </h4>
                     <ul className="mt-2 list-disc space-y-1.5 pl-4 text-xs text-[#374151]">
                       {(selectedCampaign.brief?.compliance_guardrails ?? []).map(
@@ -706,7 +1120,7 @@ export default function CampaignsPage() {
             </>
           )}
         </div>
-      </div>
+      )}
     </AppShell>
   );
 }

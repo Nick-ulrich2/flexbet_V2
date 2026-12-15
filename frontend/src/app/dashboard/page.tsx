@@ -544,7 +544,11 @@ export default function DashboardPage() {
           </button>
 
           <Link
-            href="/campaigns"
+            href={`/campaigns?mode=new&persona=${encodeURIComponent(
+              selectedPersona || "ALL"
+            )}&risk=${encodeURIComponent(
+              category === "moderate" ? "Modéré" : "Critique"
+            )}`}
             className="inline-flex items-center gap-2 rounded-xl bg-[#B10036] px-4 py-2.5 text-xs sm:text-sm font-semibold text-white shadow-[0_8px_20px_-8px_rgba(177,0,54,0.65)] transition-colors hover:bg-[#8E002B]"
           >
             <Sparkles className="h-4 w-4" />

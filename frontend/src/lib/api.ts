@@ -361,6 +361,8 @@ export async function generateCampaign(
   token: string,
   payload: {
     target_persona: string;
+    risk_scope?: "Critique" | "Modéré" | "at_risk";
+    featured_match_id?: string;
     lever: string;
     promo_note?: string;
     use_prod_fallback?: boolean;

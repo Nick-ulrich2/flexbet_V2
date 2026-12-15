@@ -47,6 +47,7 @@ export interface PersonaSummary {
   critical_count: number;
   moderate_count: number;
   low_count: number;
+  excluded_rg_count?: number;
 }
 
 export interface ActiveModelInfo {

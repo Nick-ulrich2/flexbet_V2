@@ -36,7 +36,18 @@ class _FakeLegalScraper(BasePlatformScraper):
                     odd_1=2.20,
                     odd_x=3.40,
                     odd_2=3.05,
-                )
+                ),
+                MatchRecord(
+                    external_match_id="ucl_202",
+                    competition="UEFA Champions League",
+                    home_team="Real Madrid",
+                    away_team="PSG",
+                    kickoff_at_utc="2026-12-20T20:00:00Z",
+                    match_status="upcoming",
+                    odd_1=2.05,
+                    odd_x=3.50,
+                    odd_2=3.35,
+                ),
             ]
         )
 
@@ -199,6 +210,57 @@ class Day5AIStrategistExportsAndEmailTest(unittest.TestCase):
         self.assertEqual(send_res["sent_count"], 2)
         eml_text = Path(send_res["eml_path"]).read_text(encoding="utf-8", errors="ignore")
         self.assertIn("Plateforme Bet 1", eml_text)
+
+    def test_summary_synergy_all_personas_risk_scope_and_featured_match(self) -> None:
+        pb_token = self._login("plateforme-bet-1", "manager@bet-platform-1.local", "BetPlat1#2026")
+        hdr_pb = {"Authorization": f"Bearer {pb_token}"}
+
+        # Injecte 350 joueurs pour dépasser l'ancien plafond caché de 200 cibles
+        big_csv = self.root / "big_players.csv"
+        _build_synthetic_players_csv(big_csv, n_unique=350)
+        res_imp = self.client.post(
+            "/api/v1/workspace/plateforme-bet-1/players/import",
+            json={"csv_content": big_csv.read_text(encoding="utf-8")},
+            headers=hdr_pb,
+        )
+        self.assertEqual(res_imp.status_code, 200)
+        self.assertEqual(self.client.post("/api/v1/workspace/plateforme-bet-1/churn/train", headers=hdr_pb).status_code, 200)
+
+        # Vérifie que by_persona exclut les joueurs RG exactement comme /churn/targets
+        sum_res = self.client.get("/api/v1/workspace/plateforme-bet-1/churn/summary", headers=hdr_pb)
+        self.assertEqual(sum_res.status_code, 200)
+        by_persona = sum_res.json()["by_persona"]
+        total_crit_non_rg = sum(p["critical_count"] for p in by_persona)
+        total_mod_non_rg = sum(p["moderate_count"] for p in by_persona)
+
+        tgt_crit = self.client.get(
+            "/api/v1/workspace/plateforme-bet-1/churn/targets?exclude_rg=true&risk_level=Critique&limit=1",
+            headers=hdr_pb,
+        ).json()
+        tgt_mod = self.client.get(
+            "/api/v1/workspace/plateforme-bet-1/churn/targets?exclude_rg=true&risk_level=Mod%C3%A9r%C3%A9&limit=1",
+            headers=hdr_pb,
+        ).json()
+        self.assertEqual(total_crit_non_rg, tgt_crit["total_matching"])
+        self.assertEqual(total_mod_non_rg, tgt_mod["total_matching"])
+
+        # Génère une campagne sur ALL + at_risk + match précis ucl_202
+        res_gen = self.client.post(
+            "/api/v1/workspace/plateforme-bet-1/campaigns/generate",
+            json={
+                "target_persona": "ALL",
+                "risk_scope": "at_risk",
+                "featured_match_id": "ucl_202",
+            },
+            headers=hdr_pb,
+        )
+        self.assertEqual(res_gen.status_code, 200)
+        data = res_gen.json()
+        expected_at_risk = total_crit_non_rg + total_mod_non_rg
+        self.assertGreater(expected_at_risk, 10)
+        self.assertEqual(data["exported_targets_count"], expected_at_risk)
+        self.assertEqual(data["brief"]["eligible_critical_players"], expected_at_risk)
+        self.assertEqual(data["brief"]["target_segment"], "Tous les profils · Tous à risque")
 
 
 if __name__ == "__main__":
