@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 from contextlib import asynccontextmanager, suppress
 import json
+import logging
 import uuid
 from pathlib import Path
 from typing import Any, Literal
@@ -48,6 +49,7 @@ from app.services.collector_service import (
 from app.services.email_service import (
     create_email_schedule,
     delete_email_schedule,
+    get_email_eml_path,
     list_email_schedules,
     run_due_email_schedules,
     send_tenant_campaign_email,
@@ -85,10 +87,16 @@ def create_app(
     active_db_url = normalize_database_url(database_url or settings.database_url)
     max_csv_upload_bytes = 10 * 1024 * 1024
 
+    logger = logging.getLogger(__name__)
+
     async def _email_scheduler_loop() -> None:
+        await asyncio.sleep(15)
         while True:
+            try:
+                await run_in_threadpool(run_due_email_schedules, active_db_url, settings, exports_dir_override)
+            except Exception:
+                logger.exception("Erreur lors de l'exécution périodique des envois e-mail")
             await asyncio.sleep(900)
-            await run_in_threadpool(run_due_email_schedules, active_db_url, settings, exports_dir_override)
 
     @asynccontextmanager
     async def lifespan(_app: FastAPI):
@@ -532,6 +540,21 @@ def create_app(
             settings=settings,
             exports_root=exports_dir_override,
         )
+
+    @fastapi_app.get("/api/v1/workspace/{slug}/email-schedules/eml/{filename}", tags=["Emails"])
+    def workspace_email_preview_eml(
+        slug: str,
+        filename: str,
+        authorization: str | None = Header(default=None),
+    ) -> FileResponse:
+        clean_slug, _payload, _user_out = _authorize_workspace(slug, authorization)
+        eml_path = get_email_eml_path(
+            active_db_url,
+            clean_slug,
+            filename,
+            exports_root=exports_dir_override,
+        )
+        return FileResponse(path=eml_path, media_type="message/rfc822", filename=eml_path.name)
 
     return fastapi_app
 

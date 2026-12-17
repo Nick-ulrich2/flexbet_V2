@@ -116,12 +116,18 @@ export default function CampaignsPage() {
     let cancelled = false;
     async function init(activeSession: StoredSession) {
       try {
+        const shouldLoadMatchesNow =
+          modeParam === "new" || Boolean(matchIdParam || matchLabelParam);
         const [sum, list, mkt] = await Promise.all([
           fetchChurnSummary(activeSession.tenant.slug, activeSession.token),
           fetchCampaigns(activeSession.tenant.slug, activeSession.token),
-          fetchMarketSnapshot(activeSession.tenant.slug, activeSession.token, 1000).catch(
-            () => null
-          ),
+          shouldLoadMatchesNow
+            ? fetchMarketSnapshot(
+                activeSession.tenant.slug,
+                activeSession.token,
+                500
+              ).catch(() => null)
+            : Promise.resolve(null),
         ]);
         if (cancelled) return;
 
@@ -131,7 +137,9 @@ export default function CampaignsPage() {
         setPersonas(segs);
 
         const loadedMatches = mkt?.matches ?? [];
-        setMatches(loadedMatches);
+        if (loadedMatches.length > 0) {
+          setMatches(loadedMatches);
+        }
 
         // Pré-remplissage depuis Page 2 (?persona=...&risk=...)
         if (personaParam) {
@@ -212,6 +220,33 @@ export default function CampaignsPage() {
       cancelled = true;
     };
   }, [router]);
+
+  useEffect(() => {
+    if (activeTab !== "new" || !session || matches.length > 0) return;
+    const activeSession = session;
+    let cancelled = false;
+    async function loadMatchesLazy() {
+      try {
+        const mkt = await fetchMarketSnapshot(
+          activeSession.tenant.slug,
+          activeSession.token,
+          500
+        );
+        if (!cancelled && mkt?.matches) {
+          setMatches(mkt.matches);
+          if (mkt.matches.length > 0) {
+            setSelectedMatchId((prev) => prev || mkt.matches[0].external_match_id);
+          }
+        }
+      } catch {
+        // Ignorer si les matchs ne sont pas encore disponibles
+      }
+    }
+    void loadMatchesLazy();
+    return () => {
+      cancelled = true;
+    };
+  }, [activeTab, session, matches.length]);
 
   // Calculs exacts alignés à 100 % sur la Page 2 (hors joueurs protégés)
   const audienceCounts = useMemo(() => {

@@ -8,6 +8,16 @@ from typing import Any
 
 import xlsxwriter
 
+from app.ai.pdf_exporter import format_driver_labels
+
+
+def _safe_excel_text(val: Any) -> str:
+    """Neutralise l'injection de formules (=, +, -, @) à l'ouverture dans Excel."""
+    text = str(val if val is not None else "")
+    if text and text[0] in ("=", "+", "-", "@", "\t", "\r"):
+        return "'" + text
+    return text
+
 
 def export_targets_to_excel(
     targets: list[dict[str, Any]],
@@ -40,14 +50,10 @@ def export_targets_to_excel(
     rows_summary = [
         ("Plateforme", brand_name),
         ("Date génération UTC", datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M UTC")),
-        ("Segment ciblé", str(summary_stats.get("target_segment", "Tous segments"))),
-        ("Joueurs éligibles exportés (hors RG)", len(targets)),
-        ("Joueurs exclus Jeu Responsable (RG)", int(summary_stats.get("excluded_rg", 0))),
-        (
-            f"GGR mensuel estimé à risque ({currency})",
-            float(summary_stats.get("monthly_ggr_at_risk_usd", 0.0)),
-        ),
-        ("Top 3 raisons détectées", ", ".join(summary_stats.get("top_drivers", [])[:3])),
+        ("Segment ciblé", str(summary_stats.get("target_segment", "Tous profils"))),
+        ("Joueurs ciblés exportés (hors RG)", len(targets)),
+        ("Joueurs protégés exclus (Jeu Responsable)", int(summary_stats.get("excluded_rg", 0))),
+        ("Top 3 facteurs de départ", format_driver_labels(summary_stats.get("top_drivers"))),
     ]
     for r_idx, (k, v) in enumerate(rows_summary, start=2):
         ws_sum.write(r_idx, 0, k, label_fmt)
@@ -80,17 +86,17 @@ def export_targets_to_excel(
         if t.get("responsible_gambling_flag"):
             continue
         reasons = "; ".join(t.get("top_reasons") or [])
-        ws_tgt.write(row_cursor, 0, str(t.get("player_ref", "")), cell_fmt)
-        ws_tgt.write(row_cursor, 1, str(t.get("persona", "")), cell_fmt)
-        ws_tgt.write(row_cursor, 2, str(t.get("risk_level", "")), cell_fmt)
+        ws_tgt.write_string(row_cursor, 0, _safe_excel_text(t.get("player_ref", "")), cell_fmt)
+        ws_tgt.write_string(row_cursor, 1, _safe_excel_text(t.get("persona", "")), cell_fmt)
+        ws_tgt.write_string(row_cursor, 2, _safe_excel_text(t.get("risk_level", "")), cell_fmt)
         ws_tgt.write_number(row_cursor, 3, float(t.get("churn_risk_pct", 0.0)), pct_fmt)
-        ws_tgt.write(row_cursor, 4, str(t.get("predicted_horizon", "")), cell_fmt)
-        ws_tgt.write(row_cursor, 5, reasons, cell_fmt)
+        ws_tgt.write_string(row_cursor, 4, _safe_excel_text(t.get("predicted_horizon", "")), cell_fmt)
+        ws_tgt.write_string(row_cursor, 5, _safe_excel_text(reasons), cell_fmt)
         ws_tgt.write_number(row_cursor, 6, float(t.get("avg_bet_usd", 0.0)), money_fmt)
         ws_tgt.write_number(row_cursor, 7, float(t.get("total_stake_usd", 0.0)), money_fmt)
         ws_tgt.write_number(row_cursor, 8, int(t.get("days_since_last_activity", 0)), cell_fmt)
         ws_tgt.write_number(row_cursor, 9, int(t.get("payment_failures", 0)), cell_fmt)
-        ws_tgt.write(row_cursor, 10, str(t.get("payment_method", "")), cell_fmt)
+        ws_tgt.write_string(row_cursor, 10, _safe_excel_text(t.get("payment_method", "")), cell_fmt)
         row_cursor += 1
 
     ws_tgt.autofilter(0, 0, max(1, row_cursor - 1), len(columns) - 1)

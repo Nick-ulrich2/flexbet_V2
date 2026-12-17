@@ -297,12 +297,16 @@ export interface EmailSendNowResponse {
   brand_name: string;
   campaign_id: string;
   sent_count: number;
-  mode: string;
+  status?: string;
+  mode?: string;
+  eml_filename?: string;
   deliveries: Array<{
     recipient_email: string;
-    mode: string;
+    status?: string;
+    mode?: string;
     attachments: string[];
     eml_path?: string;
+    eml_filename?: string;
     sent_at_utc: string;
   }>;
 }

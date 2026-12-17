@@ -27,13 +27,13 @@ interface AppShellProps {
 
 const NAV_ITEMS = [
   { href: "/dashboard", label: "Vue d'ensemble", icon: LayoutGrid },
-  { href: "/matches", label: "Matchs à venir", icon: Trophy },
+  { href: "/matches", label: "Matchs & Cotes", icon: Trophy },
   { href: "/campaigns", label: "Campagnes & SMS", icon: Sparkles },
   { href: "/emails", label: "Rapports e-mail", icon: Mail },
 ];
 
 /**
- * Cadre Option A : sidebar sombre à gauche + zone principale claire (#FCFBFA).
+ * Cadre clair : barre latérale blanche + zone principale (#FCFBFA).
  * Inclut un sélecteur de marque pour l'administrateur groupe (group_admin).
  */
 export function AppShell({ tenant, user, token, children }: AppShellProps) {
@@ -95,12 +95,12 @@ export function AppShell({ tenant, user, token, children }: AppShellProps) {
   }
 
   const sidebarContent = (
-    <div className="flex h-full flex-col justify-between bg-[#0B0A0E] px-4 py-6 text-[#E5E7EB]">
+    <div className="flex h-full flex-col justify-between bg-white px-4 py-6 text-[#121215]">
       <div>
         <div className="px-2">
           <Link
             href="/dashboard"
-            className="inline-flex items-center rounded-xl bg-[#FCFBFA] px-3 py-2 shadow-sm"
+            className="inline-flex items-center px-1 py-1"
           >
             <Image
               src="/brands/flexbet.png"
@@ -108,7 +108,7 @@ export function AppShell({ tenant, user, token, children }: AppShellProps) {
               width={180}
               height={42}
               priority
-              className="h-7 w-auto object-contain"
+              className="h-8 w-auto object-contain"
             />
           </Link>
 
@@ -116,7 +116,7 @@ export function AppShell({ tenant, user, token, children }: AppShellProps) {
             <div className="mt-4">
               <label
                 htmlFor="admin-brand-switch"
-                className="mb-1 block text-[10px] font-semibold uppercase tracking-wider text-[#9CA3AF]"
+                className="mb-1 block text-[10px] font-semibold uppercase tracking-wider text-[#6B7280]"
               >
                 Plateforme active
               </label>
@@ -124,13 +124,13 @@ export function AppShell({ tenant, user, token, children }: AppShellProps) {
                 id="admin-brand-switch"
                 value={tenant.slug}
                 onChange={(e) => handleBrandSwitch(e.target.value)}
-                className="w-full cursor-pointer rounded-xl border border-white/[0.14] bg-white/[0.06] px-3 py-2 text-xs font-medium text-white focus:border-[#B10036] focus:outline-none"
+                className="w-full cursor-pointer rounded-xl border border-[#E5E7EB] bg-[#F9FAFB] px-3 py-2 text-xs font-medium text-[#121215] focus:border-[#B10036] focus:bg-white focus:outline-none"
               >
                 {availableTenants.map((item) => (
                   <option
                     key={item.id}
                     value={item.slug}
-                    className="bg-[#0B0A0E] text-white"
+                    className="bg-white text-[#121215]"
                   >
                     {item.name}
                   </option>
@@ -138,12 +138,12 @@ export function AppShell({ tenant, user, token, children }: AppShellProps) {
               </select>
             </div>
           ) : (
-            <div className="mt-4 flex items-center gap-2 rounded-xl border border-white/[0.08] bg-white/[0.04] px-3 py-2 text-xs text-[#D1D5DB]">
+            <div className="mt-4 flex items-center gap-2 rounded-xl border border-[#E5E7EB] bg-[#F9FAFB] px-3 py-2 text-xs text-[#374151]">
               <span
                 className="h-2.5 w-2.5 shrink-0 rounded-full"
                 style={{ backgroundColor: tenant.primary_color || "#B10036" }}
               />
-              <span className="truncate font-medium text-white">
+              <span className="truncate font-semibold text-[#121215]">
                 {tenant.name}
               </span>
             </div>
@@ -161,8 +161,8 @@ export function AppShell({ tenant, user, token, children }: AppShellProps) {
                 onClick={() => setMobileOpen(false)}
                 className={`group relative flex items-center gap-3 rounded-xl px-3.5 py-2.5 text-sm transition-colors ${
                   active
-                    ? "bg-white/[0.08] font-semibold text-white"
-                    : "font-medium text-[#9CA3AF] hover:bg-white/[0.04] hover:text-white"
+                    ? "bg-[#B10036]/[0.07] font-semibold text-[#B10036]"
+                    : "font-medium text-[#4B5563] hover:bg-[#F3F4F6] hover:text-[#121215]"
                 }`}
               >
                 {active && (
@@ -174,8 +174,8 @@ export function AppShell({ tenant, user, token, children }: AppShellProps) {
                 <Icon
                   className={`h-4 w-4 shrink-0 ${
                     active
-                      ? "text-[#FB7185]"
-                      : "text-[#6B7280] group-hover:text-white"
+                      ? "text-[#B10036]"
+                      : "text-[#6B7280] group-hover:text-[#121215]"
                   }`}
                 />
                 <span>{item.label}</span>
@@ -185,16 +185,22 @@ export function AppShell({ tenant, user, token, children }: AppShellProps) {
         </nav>
       </div>
 
-      <div className="space-y-3 border-t border-white/[0.08] pt-4">
+      <div className="space-y-3 border-t border-[#E5E7EB] pt-4">
         <div className="flex items-center gap-3 rounded-xl px-2 py-1.5">
-          <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-[#B10036]/25 text-xs font-semibold text-[#FDA4AF] ring-1 ring-[#B10036]/45">
+          <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-[#B10036]/10 text-xs font-semibold text-[#B10036] ring-1 ring-[#B10036]/25">
             {initials || "FB"}
           </div>
           <div className="min-w-0 flex-1">
-            <p className="truncate text-xs font-semibold text-white">
+            <p className="truncate text-xs font-semibold text-[#121215]">
               {user.full_name}
             </p>
-            <p className="truncate text-[11px] text-[#9CA3AF]">{user.email}</p>
+            <p className="truncate text-[11px] text-[#6B7280]">
+              {user.email.endsWith(".local")
+                ? isGroupAdmin
+                  ? "Administrateur Groupe"
+                  : "Responsable Marketing"
+                : user.email}
+            </p>
           </div>
         </div>
 
@@ -202,7 +208,7 @@ export function AppShell({ tenant, user, token, children }: AppShellProps) {
           type="button"
           onClick={() => void handleLogout()}
           disabled={loggingOut}
-          className="flex w-full cursor-pointer items-center gap-2.5 rounded-xl border border-white/[0.1] bg-white/[0.04] px-3.5 py-2.5 text-xs font-medium text-[#E5E7EB] transition-colors hover:border-[#B10036]/60 hover:bg-[#B10036]/20 hover:text-white disabled:opacity-60"
+          className="flex w-full cursor-pointer items-center gap-2.5 rounded-xl border border-[#E5E7EB] bg-[#F9FAFB] px-3.5 py-2.5 text-xs font-medium text-[#374151] transition-colors hover:border-[#B10036]/40 hover:bg-[#B10036]/5 hover:text-[#B10036] disabled:opacity-60"
         >
           <LogOut className="h-4 w-4 shrink-0" />
           <span>{loggingOut ? "Déconnexion..." : "Déconnexion"}</span>
@@ -213,22 +219,22 @@ export function AppShell({ tenant, user, token, children }: AppShellProps) {
 
   return (
     <div className="flex min-h-screen bg-[#FCFBFA] text-[#121215]">
-      <aside className="hidden lg:block lg:w-64 lg:shrink-0 border-r border-[#1F2430]">
+      <aside className="hidden lg:block lg:w-64 lg:shrink-0 border-r border-[#E5E7EB] bg-white">
         <div className="sticky top-0 h-screen">{sidebarContent}</div>
       </aside>
 
       {mobileOpen && (
         <div className="fixed inset-0 z-50 flex lg:hidden">
           <div
-            className="fixed inset-0 bg-[#121215]/60 backdrop-blur-xs"
+            className="fixed inset-0 bg-[#121215]/45 backdrop-blur-xs"
             onClick={() => setMobileOpen(false)}
           />
-          <div className="relative z-10 w-72 max-w-[85vw] border-r border-white/[0.08]">
+          <div className="relative z-10 w-72 max-w-[85vw] border-r border-[#E5E7EB] bg-white">
             <button
               type="button"
               onClick={() => setMobileOpen(false)}
               aria-label="Fermer le menu"
-              className="absolute right-3 top-3 rounded-lg p-1.5 text-[#9CA3AF] hover:bg-white/10 hover:text-white"
+              className="absolute right-3 top-3 rounded-lg p-1.5 text-[#6B7280] hover:bg-[#F3F4F6] hover:text-[#121215]"
             >
               <X className="h-5 w-5" />
             </button>

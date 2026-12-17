@@ -5,6 +5,7 @@ import { useCallback, useEffect, useMemo, useState } from "react";
 import {
   AlertTriangle,
   CheckCircle2,
+  Download,
   FileSpreadsheet,
   FileText,
   Loader2,
@@ -19,6 +20,7 @@ import {
   ApiError,
   createEmailSchedule,
   deleteEmailSchedule,
+  downloadEmailPreviewEml,
   fetchCampaigns,
   fetchEmailSchedules,
   sendCampaignEmailNow,
@@ -65,6 +67,7 @@ export default function EmailsPage() {
   const [saving, setSaving] = useState<boolean>(false);
   const [sendingNow, setSendingNow] = useState<boolean>(false);
   const [deletingId, setDeletingId] = useState<string | null>(null);
+  const [lastEmlFilename, setLastEmlFilename] = useState<string>("");
   const [feedback, setFeedback] = useState<{
     type: "success" | "error";
     text: string;
@@ -250,6 +253,7 @@ export default function EmailsPage() {
 
     setSendingNow(true);
     setFeedback(null);
+    setLastEmlFilename("");
     try {
       const res = await sendCampaignEmailNow(
         session.tenant.slug,
@@ -260,11 +264,15 @@ export default function EmailsPage() {
         }
       );
       await loadData(session);
-      const isDryRun = res.mode === "dry_run_eml";
+      const effectiveMode = res.mode || res.status || "";
+      const isDryRun = effectiveMode === "dry_run_eml" || !smtpConfigured;
+      if (isDryRun && res.eml_filename) {
+        setLastEmlFilename(res.eml_filename);
+      }
       setFeedback({
         type: "success",
         text: isDryRun
-          ? `Aperçu e-mail (.eml) généré pour ${res.sent_count} destinataire(s) avec les pièces jointes. Ajoutez un serveur SMTP dans .env pour l'envoi réel.`
+          ? `Mode démo local : aucun e-mail réel envoyé. Aperçu prêt (${res.sent_count} destinataire(s)) avec PDF et Excel — configurez SMTP dans .env pour l'envoi réel.`
           : `E-mail envoyé avec succès à ${res.sent_count} destinataire(s).`,
       });
     } catch (err) {
@@ -279,6 +287,28 @@ export default function EmailsPage() {
       setSendingNow(false);
     }
   }
+
+  async function handleDownloadEml() {
+    if (!session || !lastEmlFilename) return;
+    try {
+      await downloadEmailPreviewEml(
+        session.tenant.slug,
+        session.token,
+        lastEmlFilename
+      );
+    } catch (err) {
+      setFeedback({
+        type: "error",
+        text:
+          err instanceof ApiError
+            ? err.message
+            : "Impossible de télécharger l'aperçu (.eml).",
+      });
+    }
+  }
+
+  const canSendNow =
+    campaigns.length > 0 && (schedules.length > 0 || testEmail.trim().length > 0);
 
   const previewCampaign = useMemo(
     () =>
@@ -505,7 +535,7 @@ export default function EmailsPage() {
 
               <button
                 type="submit"
-                disabled={sendingNow || campaigns.length === 0}
+                disabled={sendingNow || !canSendNow}
                 className="flex w-full cursor-pointer items-center justify-center gap-2 rounded-xl border border-[#B10036] bg-white px-4 py-2.5 text-xs sm:text-sm font-semibold text-[#B10036] transition-colors hover:bg-[#B10036]/5 disabled:cursor-not-allowed disabled:opacity-50"
               >
                 {sendingNow ? (
@@ -515,6 +545,24 @@ export default function EmailsPage() {
                 )}
                 <span>Envoyer maintenant</span>
               </button>
+
+              {!canSendNow && campaigns.length > 0 && (
+                <p className="text-[11px] text-[#6B7280]">
+                  Ajoutez au moins un destinataire ci-dessus ou saisissez une
+                  adresse test.
+                </p>
+              )}
+
+              {lastEmlFilename && (
+                <button
+                  type="button"
+                  onClick={() => void handleDownloadEml()}
+                  className="flex w-full cursor-pointer items-center justify-center gap-2 rounded-xl border border-[#D1D5DB] bg-[#F9FAFB] px-4 py-2 text-xs font-semibold text-[#121215] hover:bg-[#F3F4F6]"
+                >
+                  <Download className="h-3.5 w-3.5 text-[#B10036]" />
+                  <span>Télécharger l&apos;aperçu généré (.eml)</span>
+                </button>
+              )}
             </form>
           </section>
         </div>
@@ -609,9 +657,10 @@ export default function EmailsPage() {
                 {previewCampaign ? (
                   <>
                     <p>
-                      Cibles urgentes prêtes à contacter :{" "}
+                      Joueurs ciblés à contacter :{" "}
                       <strong>
-                        {previewCampaign.brief?.eligible_critical_players ?? 0}{" "}
+                        {previewCampaign.brief?.eligible_critical_players ??
+                          previewCampaign.exported_targets_count}{" "}
                         joueurs
                       </strong>{" "}
                       (
@@ -634,16 +683,16 @@ export default function EmailsPage() {
                 )}
 
                 <div className="flex flex-wrap gap-2 pt-1">
-                  {includePdf && (
+                  {(testEmail.trim().length > 0 || includePdf) && (
                     <span className="inline-flex items-center gap-1.5 rounded-lg border border-[#E5E7EB] bg-white px-3 py-1.5 text-xs font-medium text-[#121215]">
                       <FileText className="h-3.5 w-3.5 text-[#B10036]" />
-                      cahier_charges.pdf
+                      Plan marketing (PDF)
                     </span>
                   )}
-                  {includeExcel && (
+                  {(testEmail.trim().length > 0 || includeExcel) && (
                     <span className="inline-flex items-center gap-1.5 rounded-lg border border-[#E5E7EB] bg-white px-3 py-1.5 text-xs font-medium text-[#121215]">
                       <FileSpreadsheet className="h-3.5 w-3.5 text-emerald-700" />
-                      cibles_churn.xlsx
+                      Liste des joueurs (Excel)
                     </span>
                   )}
                 </div>

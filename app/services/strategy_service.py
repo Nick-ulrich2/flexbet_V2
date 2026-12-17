@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import logging
 import re
 import uuid
 from datetime import datetime, timezone
@@ -23,6 +24,7 @@ from app.services.collector_service import (
 )
 
 EXPORTS_DIR = PROJECT_ROOT / "data" / "exports"
+logger = logging.getLogger(__name__)
 
 SYSTEM_PROMPT = """
 Tu es Directeur Marketing iGaming Senior auprès de la marque configurée.
@@ -452,17 +454,20 @@ def update_campaign_sms(
         )
         conn.commit()
 
+    pdf_updated = False
     pdf_path = Path(str(row["pdf_path"] or ""))
     if pdf_path and pdf_path.parent.exists() and brief_dict:
         try:
             brief_obj = MarketingBriefV2(**brief_dict)
             export_brief_to_pdf(brief=brief_obj, output_path=pdf_path, brand_meta=tenant, kpi_meta=kpi_meta)
-        except Exception:
-            pass
+            pdf_updated = True
+        except Exception as exc:
+            logger.warning("Impossible de régénérer le PDF pour %s : %s", campaign_id, exc)
 
     return {
         "campaign_id": campaign_id,
         "tenant_slug": clean_slug,
         "sms_text": clean_sms,
         "sms_meta": sms_meta,
+        "pdf_updated": pdf_updated,
     }

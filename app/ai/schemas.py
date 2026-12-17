@@ -18,8 +18,8 @@ class MatchRecommendation(BaseModel):
 class SmsCampaignDraft(BaseModel):
     sms_text: str = Field(
         ...,
-        min_length=20,
-        max_length=320,
+        min_length=10,
+        max_length=480,
         description=(
             "SMS marketing court et adaptable incluant explicitement la note "
             "[Ajouter promo/offre dispo sur la plateforme si nécessaire], le match phare et le lien du site."

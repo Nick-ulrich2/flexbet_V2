@@ -120,6 +120,18 @@ def create_email_schedule(
     now_utc = _utc_now_iso()
     with get_connection(db_target) as conn:
         tenant = _resolve_tenant(conn, tenant_slug)
+        dup = conn.execute(
+            """
+            SELECT id FROM email_schedules
+            WHERE tenant_id = ? AND LOWER(recipient_email) = ? AND is_active = 1
+            """,
+            (tenant["id"], clean_email),
+        ).fetchone()
+        if dup is not None:
+            raise CollectorError(
+                "Cette adresse e-mail est déjà enregistrée pour cette plateforme.",
+                status_code=409,
+            )
         conn.execute(
             """
             INSERT INTO email_schedules (
@@ -180,7 +192,7 @@ def _deliver_single_recipient(
         f"Segment ciblé : {cmp_row['target_segment']}",
         "",
         "Synthèse :",
-        f"- Joueurs urgents à contacter : {eligible_critical} ({excluded_rg} exclus Jeu Responsable)",
+        f"- Joueurs ciblés à contacter : {eligible_critical} ({excluded_rg} exclus Jeu Responsable)",
         f"- Top 3 facteurs de départ : {top_drivers}",
         "",
         "SMS prêt pour envoi :",
@@ -216,10 +228,16 @@ def _deliver_single_recipient(
     eml_archive_path = ""
 
     if smtp_ready:
-        with smtplib.SMTP(cfg.smtp_host, cfg.smtp_port, timeout=15) as server:
-            server.starttls()
-            server.login(cfg.smtp_user, cfg.smtp_password)
-            server.send_message(msg)
+        try:
+            with smtplib.SMTP(cfg.smtp_host, cfg.smtp_port, timeout=15) as server:
+                server.starttls()
+                server.login(cfg.smtp_user, cfg.smtp_password)
+                server.send_message(msg)
+        except (OSError, smtplib.SMTPException) as exc:
+            raise CollectorError(
+                f"Échec de l'envoi SMTP ({cfg.smtp_host}:{cfg.smtp_port}) : {exc}",
+                status_code=502,
+            ) from exc
         delivery_status = "sent_smtp"
     else:
         mail_dir = (exports_root or EXPORTS_DIR) / tenant["slug"] / "emails"
@@ -232,10 +250,12 @@ def _deliver_single_recipient(
     return {
         "recipient_email": recipient_email,
         "status": delivery_status,
+        "mode": delivery_status,
         "include_pdf": include_pdf,
         "include_excel": include_excel,
         "attachments": attached_files,
         "eml_path": eml_archive_path,
+        "eml_filename": Path(eml_archive_path).name if eml_archive_path else "",
         "sent_at_utc": sent_at,
     }
 
@@ -276,10 +296,13 @@ def send_tenant_campaign_email(
 
         targets: list[dict[str, Any]] = []
         if recipient_email and recipient_email.strip():
+            clean_rec = recipient_email.strip().lower()
+            if "@" not in clean_rec or "." not in clean_rec.split("@")[-1]:
+                raise CollectorError("Adresse e-mail de test invalide.", status_code=422)
             targets.append(
                 {
                     "schedule_id": None,
-                    "recipient_email": recipient_email.strip().lower(),
+                    "recipient_email": clean_rec,
                     "include_pdf": True,
                     "include_excel": True,
                 }
@@ -340,10 +363,33 @@ def send_tenant_campaign_email(
         "deliveries": deliveries,
         "recipient_email": first["recipient_email"],
         "status": first["status"],
+        "mode": first["status"],
         "attachments": first["attachments"],
         "eml_path": first["eml_path"],
+        "eml_filename": first["eml_filename"],
         "sent_at_utc": first["sent_at_utc"],
     }
+
+
+def get_email_eml_path(
+    db_target: str | Path,
+    tenant_slug: str,
+    filename: str,
+    exports_root: Path | None = None,
+) -> Path:
+    """Résout de façon sécurisée le chemin d'un aperçu .eml généré pour une marque."""
+    clean_slug = tenant_slug.strip().lower()
+    safe_name = Path(filename or "").name
+    if not safe_name or not safe_name.endswith(".eml") or safe_name != filename:
+        raise CollectorError("Nom de fichier d'aperçu e-mail invalide.", status_code=400)
+
+    with get_connection(db_target) as conn:
+        tenant = _resolve_tenant(conn, clean_slug)
+
+    eml_path = (exports_root or EXPORTS_DIR) / tenant["slug"] / "emails" / safe_name
+    if not eml_path.is_file():
+        raise CollectorError("Aperçu e-mail (.eml) introuvable.", status_code=404)
+    return eml_path
 
 
 def _is_schedule_due(last_sent_raw: str | None, frequency: str, now_utc: datetime) -> bool:

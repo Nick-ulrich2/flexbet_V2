@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import tempfile
 import unittest
+import zipfile
 from pathlib import Path
 
 from fastapi.testclient import TestClient
@@ -187,6 +188,14 @@ class Day5AIStrategistExportsAndEmailTest(unittest.TestCase):
         )
         self.assertEqual(r2.status_code, 201)
 
+        # Doublon interdit (409)
+        r_dup = self.client.post(
+            "/api/v1/workspace/plateforme-bet-1/email-schedules",
+            json={"recipient_email": "CRM2@bet-platform-1.local", "frequency": "daily", "include_pdf": True, "include_excel": True},
+            headers=hdr_pb,
+        )
+        self.assertEqual(r_dup.status_code, 409)
+
         # Le scheduler automatique trouve et exécute les 2 planifications échues
         due_runs = run_due_email_schedules(self.db_path, exports_root=self.exports_dir)
         self.assertEqual(len(due_runs), 2)
@@ -199,7 +208,7 @@ class Day5AIStrategistExportsAndEmailTest(unittest.TestCase):
         # Un second passage immédiat n'envoie rien (car last_sent_at_utc vient d'être mis à jour)
         self.assertEqual(run_due_email_schedules(self.db_path, exports_root=self.exports_dir), [])
 
-        # send-now manuel touche bien les 2 destinataires actifs (plus de LIMIT 1)
+        # send-now manuel touche bien les 2 destinataires actifs (plus de LIMIT 1) et aligne mode/status/eml_filename
         res_send = self.client.post(
             "/api/v1/workspace/plateforme-bet-1/email-schedules/send-now",
             json={},
@@ -208,8 +217,38 @@ class Day5AIStrategistExportsAndEmailTest(unittest.TestCase):
         self.assertEqual(res_send.status_code, 200)
         send_res = res_send.json()
         self.assertEqual(send_res["sent_count"], 2)
+        self.assertEqual(send_res["mode"], "dry_run_eml")
+        self.assertEqual(send_res["status"], "dry_run_eml")
+        self.assertTrue(send_res["eml_filename"].endswith(".eml"))
         eml_text = Path(send_res["eml_path"]).read_text(encoding="utf-8", errors="ignore")
         self.assertIn("Plateforme Bet 1", eml_text)
+
+        # Téléchargement sécurisé de l'aperçu .eml + blocage cross-tenant (403)
+        res_eml = self.client.get(
+            f"/api/v1/workspace/plateforme-bet-1/email-schedules/eml/{send_res['eml_filename']}",
+            headers=hdr_pb,
+        )
+        self.assertEqual(res_eml.status_code, 200)
+        res_eml_cross = self.client.get(
+            f"/api/v1/workspace/plateforme-bet-1/email-schedules/eml/{send_res['eml_filename']}",
+            headers=hdr_wb,
+        )
+        self.assertEqual(res_eml_cross.status_code, 403)
+
+        # Edition SMS longue (360 chars) met bien à jour le PDF sans erreur silencieuse
+        long_sms = ("Offre speciale match Arsenal vs Liverpool sur votre plateforme : profitez-en ce soir ! " * 4)[:360]
+        res_patch = self.client.patch(
+            f"/api/v1/workspace/plateforme-bet-1/campaigns/{cmp_id}/sms",
+            json={"sms_text": long_sms},
+            headers=hdr_pb,
+        )
+        self.assertEqual(res_patch.status_code, 200)
+        self.assertTrue(res_patch.json()["pdf_updated"])
+
+        # L'Excel ne contient plus le mot technique GGR
+        with zipfile.ZipFile(cmp_res["excel_path"], "r") as zf:
+            shared = zf.read("xl/sharedStrings.xml").decode("utf-8", errors="ignore")
+        self.assertNotIn("GGR", shared)
 
     def test_summary_synergy_all_personas_risk_scope_and_featured_match(self) -> None:
         pb_token = self._login("plateforme-bet-1", "manager@bet-platform-1.local", "BetPlat1#2026")

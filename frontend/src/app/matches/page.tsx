@@ -409,7 +409,18 @@ export default function MatchesPage() {
           <button
             type="button"
             disabled={syncingMode !== null}
-            onClick={() => void handleSync("all")}
+            onClick={() => {
+              const remainingNote =
+                quota?.remaining !== null && quota?.remaining !== undefined
+                  ? ` (${quota.remaining} crédits restants ce mois)`
+                  : "";
+              const confirmed = window.confirm(
+                `Synchroniser toutes les compétitions actives de The Odds API consomme environ 58 crédits API${remainingNote}. Pour un simple rafraîchissement des matchs en cours, utilisez plutôt «Actualiser le direct & scores» (1 crédit). Continuer ?`
+              );
+              if (confirmed) {
+                void handleSync("all");
+              }
+            }}
             className="inline-flex cursor-pointer items-center gap-2 rounded-xl bg-[#B10036] px-4 py-2.5 text-xs sm:text-sm font-semibold text-white shadow-[0_8px_20px_-8px_rgba(177,0,54,0.65)] transition-colors hover:bg-[#8E002B] disabled:opacity-60"
           >
             {syncingMode === "all" ? (

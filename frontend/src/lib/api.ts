@@ -411,7 +411,9 @@ export async function downloadCampaignExport(
 
   const blob = await response.blob();
   const ext = kind === "pdf" ? "pdf" : "xlsx";
-  const filename = `${slug}_${campaignId}.${ext}`;
+  const disposition = response.headers.get("content-disposition") || "";
+  const match = /filename="([^"]+)"/i.exec(disposition);
+  const filename = match?.[1] || `${slug}_${campaignId}.${ext}`;
   const blobUrl = window.URL.createObjectURL(blob);
   const link = document.createElement("a");
   link.href = blobUrl;
@@ -494,6 +496,43 @@ export async function sendCampaignEmailNow(
       body: JSON.stringify(payload),
     }
   );
+}
+
+export async function downloadEmailPreviewEml(
+  slug: string,
+  token: string,
+  filename: string
+): Promise<void> {
+  const url = `${API_BASE_URL}/api/v1/workspace/${encodeURIComponent(slug)}/email-schedules/eml/${encodeURIComponent(filename)}`;
+  let response: Response;
+  try {
+    response = await fetch(url, {
+      method: "GET",
+      headers: {
+        Authorization: `Bearer ${token}`,
+      },
+    });
+  } catch {
+    throw new ApiError(
+      "Impossible de joindre le serveur API pour télécharger l'aperçu e-mail.",
+      0
+    );
+  }
+  if (!response.ok) {
+    throw new ApiError(
+      `Impossible de télécharger l'aperçu (.eml) (${response.status}).`,
+      response.status
+    );
+  }
+  const blob = await response.blob();
+  const blobUrl = window.URL.createObjectURL(blob);
+  const link = document.createElement("a");
+  link.href = blobUrl;
+  link.download = filename;
+  document.body.appendChild(link);
+  link.click();
+  link.remove();
+  window.URL.revokeObjectURL(blobUrl);
 }
 
 export async function updateCampaignSms(

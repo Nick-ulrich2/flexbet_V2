@@ -223,11 +223,16 @@ def revoke_access_token(
 ) -> dict[str, str]:
     """Révoque le jeton actif (logout) dans revoked_tokens jusqu'à son expiration."""
     _user_out, payload = get_current_user_from_header(db_target, authorization_header, settings)
+    now_epoch = int(time.time())
     jti = payload.get("jti") or payload.get("sub", "unknown")
-    exp = int(payload.get("exp") or int(time.time()) + 3600)
+    exp = int(payload.get("exp") or now_epoch + 3600)
     now_iso = datetime.now(timezone.utc).isoformat()
 
     with get_connection(db_target) as conn:
+        conn.execute(
+            "DELETE FROM revoked_tokens WHERE expires_at_epoch < ?",
+            (now_epoch,),
+        )
         conn.execute(
             """
             INSERT INTO revoked_tokens (jti, revoked_at_utc, expires_at_epoch)

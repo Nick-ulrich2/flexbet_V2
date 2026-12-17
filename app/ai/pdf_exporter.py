@@ -154,7 +154,7 @@ def export_brief_to_pdf(
     kpi = kpi_meta or {}
     top_drivers = format_driver_labels(kpi.get("top_drivers"))
     summary_rows = [
-        ["Cibles critiques éligibles", f"{brief.eligible_critical_players} joueurs"],
+        ["Joueurs ciblés à contacter", f"{brief.eligible_critical_players} joueurs"],
         ["Exclus Jeu Responsable (RG)", f"{brief.responsible_gambling_excluded_count} joueurs (protégés)"],
         ["Top 3 facteurs de départ", top_drivers],
     ]
