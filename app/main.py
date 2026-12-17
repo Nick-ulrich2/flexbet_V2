@@ -23,6 +23,7 @@ from app.ai.schemas import (
     EmailSendNowRequest,
 )
 from app.core.config import get_settings, normalize_database_url
+from app.core.security import hash_password
 from app.db.database import get_connection, init_database
 from app.schemas.auth import LoginRequest
 from app.schemas.tenant import TenantCreate, TenantOut
@@ -195,10 +196,30 @@ def create_app(
                         payload.scraper_adapter,
                     ),
                 )
+                if payload.manager_email and payload.manager_password:
+                    manager_id = f"usr_{payload.slug}_{uuid.uuid4().hex[:6]}"
+                    manager_name = payload.manager_full_name or f"Manager {payload.name}"
+                    conn.execute(
+                        """
+                        INSERT INTO users (
+                            id, tenant_id, email, full_name, password_hash, role, is_active
+                        ) VALUES (?, ?, ?, ?, ?, 'brand_manager', 1)
+                        """,
+                        (
+                            manager_id,
+                            tenant_id,
+                            payload.manager_email,
+                            manager_name,
+                            hash_password(payload.manager_password),
+                        ),
+                    )
                 conn.commit()
                 row = conn.execute("SELECT * FROM tenants WHERE id = ?", (tenant_id,)).fetchone()
         except IntegrityError as exc:
-            raise CollectorError(f"La plateforme '{payload.slug}' existe déjà.", status_code=409) from exc
+            raise CollectorError(
+                f"La plateforme '{payload.slug}' ou l'e-mail manager existe déjà.",
+                status_code=409,
+            ) from exc
 
         return TenantOut.from_row(row).model_dump()
 

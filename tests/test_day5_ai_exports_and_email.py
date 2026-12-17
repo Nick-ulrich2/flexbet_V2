@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import io
 import tempfile
 import unittest
 import zipfile
@@ -322,6 +323,20 @@ class Day5AIStrategistExportsAndEmailTest(unittest.TestCase):
         )
         self.assertEqual(pdf_res.status_code, 200)
         self.assertGreater(len(pdf_res.content), 1000)
+
+        xlsx_res = self.client.get(
+            f"/api/v1/workspace/plateforme-bet-1/campaigns/{en_data['campaign_id']}/excel",
+            headers=hdr_pb,
+        )
+        self.assertEqual(xlsx_res.status_code, 200)
+        with zipfile.ZipFile(io.BytesIO(xlsx_res.content)) as zf_en:
+            wb_xml = zf_en.read("xl/workbook.xml").decode("utf-8", errors="ignore")
+            shared_en = zf_en.read("xl/sharedStrings.xml").decode("utf-8", errors="ignore")
+        self.assertIn("Platform_Summary", wb_xml)
+        self.assertIn("Priority_Targets", wb_xml)
+        self.assertIn("Top 3 churn drivers", shared_en)
+        self.assertIn("Risk Level", shared_en)
+        self.assertNotIn("GGR", shared_en)
 
 
 if __name__ == "__main__":

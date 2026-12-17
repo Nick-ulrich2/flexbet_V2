@@ -5,6 +5,7 @@ import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
 import { useEffect, useState } from "react";
 import {
+  Building2,
   LayoutGrid,
   LogOut,
   Mail,
@@ -46,6 +47,9 @@ export function AppShell({ tenant, user, token, children }: AppShellProps) {
     { href: "/matches", label: t("Matchs & Cotes", "Matches & Odds"), icon: Trophy },
     { href: "/campaigns", label: t("Campagnes & SMS", "Campaigns & SMS"), icon: Sparkles },
     { href: "/emails", label: t("Rapports e-mail", "Email Reports"), icon: Mail },
+    ...(isGroupAdmin
+      ? [{ href: "/platforms", label: t("Plateformes", "Platforms"), icon: Building2 }]
+      : []),
   ];
 
   useEffect(() => {

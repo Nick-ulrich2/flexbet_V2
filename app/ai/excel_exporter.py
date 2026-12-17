@@ -30,6 +30,7 @@ def export_targets_to_excel(
     brand_name = str(brand_meta.get("name") or "Plateforme")
     currency = str(brand_meta.get("currency") or "USD")
     primary_hex = str(brand_meta.get("primary_color") or "#B10036")
+    is_en = str(summary_stats.get("language", "fr")).lower() == "en"
 
     wb = xlsxwriter.Workbook(str(output_path))
     header_fmt = wb.add_format(
@@ -41,42 +42,79 @@ def export_targets_to_excel(
     money_fmt = wb.add_format({"border": 1, "num_format": "#,##0.00"})
     pct_fmt = wb.add_format({"border": 1, "num_format": "0.0"})
 
-    # Onglet 1 : Résumé exécutif
-    ws_sum = wb.add_worksheet("Resume_Plateforme")
-    ws_sum.set_column(0, 0, 36)
+    # Onglet 1 : Résumé exécutif (FR/EN)
+    ws_sum = wb.add_worksheet("Platform_Summary" if is_en else "Resume_Plateforme")
+    ws_sum.set_column(0, 0, 40)
     ws_sum.set_column(1, 1, 36)
-    ws_sum.write(0, 0, f"Rapport Cibles Churn — {brand_name}", title_fmt)
+    ws_sum.write(
+        0,
+        0,
+        f"Churn Targets Report — {brand_name}" if is_en else f"Rapport Cibles Churn — {brand_name}",
+        title_fmt,
+    )
 
-    rows_summary = [
-        ("Plateforme", brand_name),
-        ("Date génération UTC", datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M UTC")),
-        ("Segment ciblé", str(summary_stats.get("target_segment", "Tous profils"))),
-        ("Joueurs ciblés exportés (hors RG)", len(targets)),
-        ("Joueurs protégés exclus (Jeu Responsable)", int(summary_stats.get("excluded_rg", 0))),
-        ("Top 3 facteurs de départ", format_driver_labels(summary_stats.get("top_drivers"))),
-    ]
+    default_segment = "All segments" if is_en else "Tous profils"
+    driver_summary = format_driver_labels(
+        summary_stats.get("top_drivers"),
+        lang="en" if is_en else "fr",
+    )
+    rows_summary = (
+        [
+            ("Platform", brand_name),
+            ("Generation Date (UTC)", datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M UTC")),
+            ("Target Segment", str(summary_stats.get("target_segment") or default_segment)),
+            ("Exported Targeted Players (RG Excluded)", len(targets)),
+            ("Protected Players Excluded (Responsible Gambling)", int(summary_stats.get("excluded_rg", 0))),
+            ("Top 3 churn drivers", driver_summary),
+        ]
+        if is_en
+        else [
+            ("Plateforme", brand_name),
+            ("Date génération UTC", datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M UTC")),
+            ("Segment ciblé", str(summary_stats.get("target_segment") or default_segment)),
+            ("Joueurs ciblés exportés (hors RG)", len(targets)),
+            ("Joueurs protégés exclus (Jeu Responsable)", int(summary_stats.get("excluded_rg", 0))),
+            ("Top 3 facteurs de départ", driver_summary),
+        ]
+    )
     for r_idx, (k, v) in enumerate(rows_summary, start=2):
         ws_sum.write(r_idx, 0, k, label_fmt)
         if isinstance(v, float):
             ws_sum.write_number(r_idx, 1, v, money_fmt)
         else:
-            ws_sum.write(r_idx, 1, v, cell_fmt)
+            ws_sum.write_string(r_idx, 1, str(v), cell_fmt) if isinstance(v, str) else ws_sum.write(r_idx, 1, v, cell_fmt)
 
     # Onglet 2 : Liste des cibles (strictement sans RG)
-    ws_tgt = wb.add_worksheet("Cibles_Prioritaires")
-    columns = [
-        ("Player ID", 14),
-        ("Persona", 34),
-        ("Niveau Risque", 14),
-        ("Score Churn (%)", 15),
-        ("Horizon Estimé", 24),
-        ("Raisons Principales", 48),
-        (f"Mise Moyenne ({currency})", 18),
-        (f"Mise Totale ({currency})", 18),
-        ("Jours Inactivité", 16),
-        ("Échecs Paiement", 16),
-        ("Moyen Paiement", 16),
-    ]
+    ws_tgt = wb.add_worksheet("Priority_Targets" if is_en else "Cibles_Prioritaires")
+    columns = (
+        [
+            ("Player ID", 14),
+            ("Persona", 34),
+            ("Risk Level", 14),
+            ("Churn Score (%)", 15),
+            ("Estimated Horizon", 24),
+            ("Top Reasons", 48),
+            (f"Avg Bet ({currency})", 18),
+            (f"Total Stake ({currency})", 18),
+            ("Days Inactive", 16),
+            ("Payment Failures", 16),
+            ("Payment Method", 16),
+        ]
+        if is_en
+        else [
+            ("Player ID", 14),
+            ("Persona", 34),
+            ("Niveau Risque", 14),
+            ("Score Churn (%)", 15),
+            ("Horizon Estimé", 24),
+            ("Raisons Principales", 48),
+            (f"Mise Moyenne ({currency})", 18),
+            (f"Mise Totale ({currency})", 18),
+            ("Jours Inactivité", 16),
+            ("Échecs Paiement", 16),
+            ("Moyen Paiement", 16),
+        ]
+    )
     for c_idx, (col_title, width) in enumerate(columns):
         ws_tgt.set_column(c_idx, c_idx, width)
         ws_tgt.write(0, c_idx, col_title, header_fmt)

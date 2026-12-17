@@ -165,6 +165,41 @@ class TestDay1Foundation(unittest.TestCase):
             self.assertEqual(st_create, 201)
             self.assertEqual(created["country_code"], "ZM")
             self.assertEqual(created["primary_color"], "#0F766E")
+            self.assertEqual(created["scraper_adapter"], "legal_sports_feed")
+
+            # Création avec manager dédié + connexion immédiate
+            managed_brand = {
+                "slug": "betcam",
+                "name": "BetCam Sports",
+                "domain": "betcam.example",
+                "country_code": "CM",
+                "currency": "XAF",
+                "primary_color": "#047857",
+                "payment_methods": ["MTN Mobile Money", "Orange Money"],
+                "manager_email": "manager@betcam.example",
+                "manager_password": "BetCam#2026",
+                "manager_full_name": "Nadia Cam",
+            }
+            st_m, created_m = asyncio.run(
+                _asgi_request(asgi_app, "POST", "/api/v1/tenants", managed_brand, extra_headers=admin_hdr)
+            )
+            self.assertEqual(st_m, 201)
+            self.assertEqual(created_m["slug"], "betcam")
+            st_m_login, m_login_res = asyncio.run(
+                _asgi_request(
+                    asgi_app,
+                    "POST",
+                    "/api/v1/auth/login",
+                    {
+                        "tenant_slug": "betcam",
+                        "email": "manager@betcam.example",
+                        "password": "BetCam#2026",
+                    },
+                )
+            )
+            self.assertEqual(st_m_login, 200)
+            self.assertEqual(m_login_res["user"]["tenant_slug"], "betcam")
+            self.assertEqual(m_login_res["user"]["role"], "brand_manager")
 
             # Doublon interdit (409)
             st_dup, _ = asyncio.run(

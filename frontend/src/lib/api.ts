@@ -98,6 +98,31 @@ export async function fetchTenants(): Promise<Tenant[]> {
   return data.tenants ?? [];
 }
 
+export async function createTenant(
+  token: string,
+  payload: {
+    slug: string;
+    name: string;
+    domain: string;
+    country_code: string;
+    currency: string;
+    primary_color: string;
+    secondary_color?: string;
+    payment_methods: string[];
+    manager_email?: string;
+    manager_password?: string;
+    manager_full_name?: string;
+  }
+): Promise<Tenant> {
+  return apiRequest<Tenant>("/api/v1/tenants", {
+    method: "POST",
+    headers: {
+      Authorization: `Bearer ${token}`,
+    },
+    body: JSON.stringify(payload),
+  });
+}
+
 export async function loginWithBrand(payload: {
   tenant_slug: string;
   email: string;

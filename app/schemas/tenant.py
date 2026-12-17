@@ -5,7 +5,7 @@ from __future__ import annotations
 import json
 import re
 
-from pydantic import BaseModel, Field, field_validator
+from pydantic import BaseModel, Field, field_validator, model_validator
 
 _SLUG_RE = re.compile(r"^[a-z0-9][a-z0-9_-]{1,30}$")
 _HEX_RE = re.compile(r"^#[0-9A-Fa-f]{6}$")
@@ -22,7 +22,10 @@ class TenantCreate(BaseModel):
     primary_color: str = "#B10036"
     secondary_color: str = "#18181B"
     payment_methods: list[str] = Field(default_factory=list)
-    scraper_adapter: str = Field(default="generic_adapter", min_length=2, max_length=60)
+    scraper_adapter: str = Field(default="legal_sports_feed", min_length=2, max_length=60)
+    manager_email: str | None = None
+    manager_password: str | None = Field(default=None, min_length=8, max_length=128)
+    manager_full_name: str | None = Field(default=None, max_length=100)
 
     @field_validator("slug")
     @classmethod
@@ -44,6 +47,35 @@ class TenantCreate(BaseModel):
         if not _HEX_RE.match(clean):
             raise ValueError("Couleur invalide (format attendu : #RRGGBB).")
         return clean
+
+    @field_validator("manager_email")
+    @classmethod
+    def _validate_manager_email(cls, value: str | None) -> str | None:
+        if value is None:
+            return None
+        clean = value.strip().lower()
+        if not clean:
+            return None
+        local, sep, domain = clean.partition("@")
+        if not sep or not local or "." not in domain:
+            raise ValueError("Adresse e-mail du manager invalide.")
+        return clean
+
+    @field_validator("manager_full_name")
+    @classmethod
+    def _clean_manager_name(cls, value: str | None) -> str | None:
+        if value is None:
+            return None
+        clean = value.strip()
+        return clean or None
+
+    @model_validator(mode="after")
+    def _validate_manager_pair(self) -> "TenantCreate":
+        if self.manager_email and not self.manager_password:
+            raise ValueError(
+                "Un mot de passe (min. 8 caractères) est requis pour créer le compte manager."
+            )
+        return self
 
 
 class TenantOut(BaseModel):
