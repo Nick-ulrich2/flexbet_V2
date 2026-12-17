@@ -520,18 +520,14 @@ export default function CampaignsPage() {
   const smsSegments = computeSmsSegments(smsDraft);
   const hasPromoTag =
     smsDraft.includes("[Ajouter promo") || smsDraft.includes("[Add active promo");
-  const selectedLang =
-    typeof selected?.kpi_meta?.language === "string"
-      ? selected.kpi_meta.language.toLowerCase()
-      : "fr";
 
   return (
     <AppShell tenant={session.tenant} user={session.user} token={session.token}>
-      <div className="max-w-6xl mx-auto px-4 sm:px-6 lg:px-8 py-6 sm:py-8 space-y-6">
+      <div className="w-full space-y-6">
         {/* En-tête de la page + Navigation 2 onglets (bouton unique Nouvelle campagne) */}
         <header className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4 border-b border-slate-200 pb-4">
           <div>
-            <h1 className="text-2xl sm:text-3xl font-bold tracking-tight text-slate-900">
+            <h1 className="font-serif text-3xl sm:text-[2.2rem] font-semibold tracking-[-0.02em] text-[#121215]">
               {t("Campagnes IA & SMS", "AI & SMS Campaigns")}
             </h1>
             <p className="text-sm text-slate-500 mt-1">
@@ -602,7 +598,7 @@ export default function CampaignsPage() {
             {!selected ? (
               <div className="rounded-2xl border border-dashed border-slate-300 bg-white p-10 text-center space-y-3">
                 <Sparkles className="h-8 w-8 mx-auto text-[#DC2626]" />
-                <h2 className="text-lg font-semibold text-slate-900">
+                <h2 className="font-serif text-xl font-semibold text-[#121215]">
                   {t("Aucune campagne générée", "No campaign generated yet")}
                 </h2>
                 <p className="text-sm text-slate-500 max-w-md mx-auto">
@@ -639,7 +635,7 @@ export default function CampaignsPage() {
                             );
                             if (found) selectCampaign(found);
                           }}
-                          className="rounded-lg border border-slate-300 bg-slate-50 px-3 py-1.5 text-xs font-semibold text-slate-800 max-w-xs sm:max-w-sm truncate focus:outline-none focus:ring-2 focus:ring-slate-900"
+                          className="rounded-lg border border-slate-300 bg-slate-50 px-3 py-1.5 text-xs font-semibold text-slate-800 max-w-md truncate focus:outline-none focus:ring-2 focus:ring-slate-900"
                         >
                           {campaigns.map((c) => (
                             <option key={c.campaign_id} value={c.campaign_id}>
@@ -659,14 +655,10 @@ export default function CampaignsPage() {
                           {selected.brief.responsible_gambling_excluded_count}{" "}
                           {t("protégés exclus", "protected excluded")}
                         </span>
-
-                        <span className="inline-flex items-center gap-1 rounded-full bg-slate-100 border border-slate-200 px-2.5 py-0.5 text-xs font-semibold text-slate-700">
-                          {selectedLang === "en" ? "🇬🇧 EN" : "🇫🇷 FR"}
-                        </span>
                       </div>
 
                       <div>
-                        <h2 className="text-lg font-bold text-slate-900 leading-snug">
+                        <h2 className="font-serif text-xl font-semibold text-[#121215] leading-snug">
                           {selected.brief.brief_title}
                         </h2>
                         <p className="text-xs text-slate-500 mt-0.5">
