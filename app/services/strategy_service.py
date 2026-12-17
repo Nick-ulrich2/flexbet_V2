@@ -305,6 +305,7 @@ Rédige le MarketingBriefV2 complet pour cette enseigne :
         "excluded_rg": excluded_rg,
         "top_drivers": top_drivers,
         "sms_meta": sms_meta,
+        "language": req.language,
     }
     export_brief_to_pdf(brief=brief, output_path=pdf_path, brand_meta=tenant, kpi_meta=kpi_meta)
 

@@ -301,6 +301,28 @@ class Day5AIStrategistExportsAndEmailTest(unittest.TestCase):
         self.assertEqual(data["brief"]["eligible_critical_players"], expected_at_risk)
         self.assertEqual(data["brief"]["target_segment"], "Tous les profils · Tous à risque")
 
+        # Vérifie la génération bilingue EN + export PDF associé
+        res_en = self.client.post(
+            "/api/v1/workspace/plateforme-bet-1/campaigns/generate",
+            json={
+                "target_persona": "ALL",
+                "risk_scope": "Critique",
+                "language": "en",
+                "lever": "Live flash freebet",
+            },
+            headers=hdr_pb,
+        )
+        self.assertEqual(res_en.status_code, 200)
+        en_data = res_en.json()
+        self.assertEqual(en_data["kpi_meta"].get("language"), "en")
+        self.assertTrue(Path(en_data["pdf_path"]).exists())
+        pdf_res = self.client.get(
+            f"/api/v1/workspace/plateforme-bet-1/campaigns/{en_data['campaign_id']}/pdf",
+            headers=hdr_pb,
+        )
+        self.assertEqual(pdf_res.status_code, 200)
+        self.assertGreater(len(pdf_res.content), 1000)
+
 
 if __name__ == "__main__":
     unittest.main()

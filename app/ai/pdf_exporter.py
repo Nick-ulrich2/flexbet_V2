@@ -30,12 +30,30 @@ DRIVER_LABELS_FR: dict[str, str] = {
     "payment_method": "Moyen de paiement",
 }
 
+DRIVER_LABELS_EN: dict[str, str] = {
+    "satisfaction_score": "Satisfaction score",
+    "days_since_last_activity": "Days without activity",
+    "engagement_intensity_hrs": "Recent play time",
+    "payment_failure_rate": "Payment failure rate",
+    "payment_failures": "Payment failures",
+    "primary_device": "Device used",
+    "inactivity_to_tenure_ratio": "Relative inactivity",
+    "region": "Geographic area",
+    "acquisition_channel": "Acquisition channel",
+    "time_on_site_mins": "Session duration",
+    "bets_placed_total": "Number of bets",
+    "avg_bet_amount_usd": "Average bet amount",
+    "payment_method": "Payment method",
+}
 
-def format_driver_labels(drivers: list[str] | None, limit: int = 3) -> str:
-    """Convertit les noms techniques des indicateurs ML en libellés français clairs."""
+
+def format_driver_labels(drivers: list[str] | None, limit: int = 3, lang: str = "fr") -> str:
+    """Convertit les noms techniques des indicateurs ML en libellés FR/EN clairs."""
+    is_en = str(lang or "fr").lower() == "en"
     if not drivers:
-        return "Inactivité, Satisfaction, Échecs de paiement"
-    labels = [DRIVER_LABELS_FR.get(d, d.replace("_", " ")) for d in drivers[:limit]]
+        return "Inactivity, Satisfaction, Payment failures" if is_en else "Inactivité, Satisfaction, Échecs de paiement"
+    mapping = DRIVER_LABELS_EN if is_en else DRIVER_LABELS_FR
+    labels = [mapping.get(d, d.replace("_", " ")) for d in drivers[:limit]]
     return ", ".join(labels)
 
 
@@ -96,6 +114,9 @@ def export_brief_to_pdf(
         borderPadding=8,
     )
 
+    kpi = kpi_meta or {}
+    is_en = str(kpi.get("language", "fr")).lower() == "en"
+
     def _draw_page_chrome(canv, doc) -> None:
         canv.saveState()
         w, h = A4
@@ -127,7 +148,12 @@ def export_brief_to_pdf(
 
         canv.setFillColor(colors.HexColor("#64748B"))
         canv.setFont("Helvetica", 8)
-        canv.drawString(1.5 * cm, 1.0 * cm, f"{brand_name} — Aide à la décision CRM & ML (Hors RG)")
+        footer_text = (
+            f"{brand_name} — CRM & ML Decision Support (RG Excluded)"
+            if is_en
+            else f"{brand_name} — Aide à la décision CRM & ML (Hors RG)"
+        )
+        canv.drawString(1.5 * cm, 1.0 * cm, footer_text)
         canv.drawRightString(w - 1.5 * cm, 1.0 * cm, f"Page {doc.page}")
         canv.restoreState()
 
@@ -144,20 +170,32 @@ def export_brief_to_pdf(
     story: list[Any] = [
         Paragraph(escape(brief.brief_title), title_style),
         Paragraph(
-            f"<b>Segment :</b> {escape(brief.target_segment)} &nbsp;|&nbsp; "
-            f"<b>Levier :</b> {escape(brief.recommended_lever)}",
+            (
+                f"<b>Segment:</b> {escape(brief.target_segment)} &nbsp;|&nbsp; "
+                f"<b>Lever:</b> {escape(brief.recommended_lever)}"
+                if is_en
+                else f"<b>Segment :</b> {escape(brief.target_segment)} &nbsp;|&nbsp; "
+                f"<b>Levier :</b> {escape(brief.recommended_lever)}"
+            ),
             body_style,
         ),
         Spacer(1, 6),
     ]
 
-    kpi = kpi_meta or {}
-    top_drivers = format_driver_labels(kpi.get("top_drivers"))
-    summary_rows = [
-        ["Joueurs ciblés à contacter", f"{brief.eligible_critical_players} joueurs"],
-        ["Exclus Jeu Responsable (RG)", f"{brief.responsible_gambling_excluded_count} joueurs (protégés)"],
-        ["Top 3 facteurs de départ", top_drivers],
-    ]
+    top_drivers = format_driver_labels(kpi.get("top_drivers"), lang="en" if is_en else "fr")
+    summary_rows = (
+        [
+            ["Targeted players to contact", f"{brief.eligible_critical_players} players"],
+            ["Responsible Gambling (RG) excluded", f"{brief.responsible_gambling_excluded_count} players (protected)"],
+            ["Top 3 churn drivers", top_drivers],
+        ]
+        if is_en
+        else [
+            ["Joueurs ciblés à contacter", f"{brief.eligible_critical_players} joueurs"],
+            ["Exclus Jeu Responsable (RG)", f"{brief.responsible_gambling_excluded_count} joueurs (protégés)"],
+            ["Top 3 facteurs de départ", top_drivers],
+        ]
+    )
     tbl = Table(summary_rows, colWidths=[6.5 * cm, 11.2 * cm])
     tbl.setStyle(
         TableStyle(
@@ -173,7 +211,7 @@ def export_brief_to_pdf(
     )
     story.extend([tbl, Spacer(1, 8)])
 
-    story.append(Paragraph("1. Objectif stratégique", h2_style))
+    story.append(Paragraph("1. Strategic objective" if is_en else "1. Objectif stratégique", h2_style))
     story.append(Paragraph(escape(brief.campaign_objective), body_style))
 
     def _add_bullets(heading: str, items: list[str]) -> None:
@@ -181,12 +219,16 @@ def export_brief_to_pdf(
         for item in items:
             story.append(Paragraph(f"• {escape(item)}", body_style))
 
-    _add_bullets("2. Mécaniques recommandées", brief.mechanics)
-    _add_bullets("3. Intégration paiements locaux", brief.local_payment_integration)
-    _add_bullets("4. Instructions opérationnelles CRM", brief.operational_instructions)
+    _add_bullets("2. Recommended mechanics" if is_en else "2. Mécaniques recommandées", brief.mechanics)
+    _add_bullets("3. Local payment integration" if is_en else "3. Intégration paiements locaux", brief.local_payment_integration)
+    _add_bullets("4. CRM operational instructions" if is_en else "4. Instructions opérationnelles CRM", brief.operational_instructions)
 
-    story.append(Paragraph("5. Affiches sportives sélectionnées (Flux légal)", h2_style))
-    match_rows = [["Match", "Compétition", "Coup d'envoi UTC", "Angle cotes"]]
+    story.append(Paragraph("5. Featured sports matches (Legal feed)" if is_en else "5. Affiches sportives sélectionnées (Flux légal)", h2_style))
+    match_rows = [
+        ["Match", "Competition", "Kickoff UTC", "Odds angle"]
+        if is_en
+        else ["Match", "Compétition", "Coup d'envoi UTC", "Angle cotes"]
+    ]
     for m in brief.featured_matches:
         match_rows.append([m.match_label, m.competition, m.kickoff_time_utc, m.suggested_odds_angle])
     m_tbl = Table(match_rows, colWidths=[5.0 * cm, 3.8 * cm, 4.0 * cm, 4.9 * cm])
@@ -204,22 +246,32 @@ def export_brief_to_pdf(
     )
     story.extend([m_tbl, Spacer(1, 8)])
 
-    story.append(Paragraph("6. SMS standard adaptable par le marketeur", h2_style))
+    story.append(Paragraph("6. Adaptable SMS template for marketers" if is_en else "6. SMS standard adaptable par le marketeur", h2_style))
     story.append(Paragraph(escape(brief.sms_draft.sms_text), sms_style))
     story.append(
         Paragraph(
-            f"<i>Lien inclus : {escape(brief.sms_draft.target_url)} | "
-            f"Note promo : {escape(brief.sms_draft.promo_placeholder_note)}</i>",
+            (
+                f"<i>Included link: {escape(brief.sms_draft.target_url)} | "
+                f"Promo note: {escape(brief.sms_draft.promo_placeholder_note)}</i>"
+                if is_en
+                else f"<i>Lien inclus : {escape(brief.sms_draft.target_url)} | "
+                f"Note promo : {escape(brief.sms_draft.promo_placeholder_note)}</i>"
+            ),
             body_style,
         )
     )
 
-    _add_bullets("7. Conformité Jeu Responsable & Garde-fous", brief.compliance_guardrails)
-    story.append(Paragraph("8. KPIs & Suivi", h2_style))
+    _add_bullets("7. Responsible Gambling & Guardrails" if is_en else "7. Conformité Jeu Responsable & Garde-fous", brief.compliance_guardrails)
+    story.append(Paragraph("8. KPIs & Tracking" if is_en else "8. KPIs & Suivi", h2_style))
     story.append(
         Paragraph(
-            f"<b>Indicateur principal :</b> {escape(brief.kpis.primary_metric)} "
-            f"(Horizon : {brief.kpis.target_horizon_days} jours)",
+            (
+                f"<b>Primary metric:</b> {escape(brief.kpis.primary_metric)} "
+                f"(Horizon: {brief.kpis.target_horizon_days} days)"
+                if is_en
+                else f"<b>Indicateur principal :</b> {escape(brief.kpis.primary_metric)} "
+                f"(Horizon : {brief.kpis.target_horizon_days} jours)"
+            ),
             body_style,
         )
     )
