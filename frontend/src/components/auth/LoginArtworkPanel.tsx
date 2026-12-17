@@ -1,13 +1,17 @@
 "use client";
 
+import { useLanguage } from "@/lib/i18n";
+
 /**
- * Panneau visuel éditorial fixe de la maison mère FlexBet (50% gauche desktop, bandeau mobile).
+ * Panneau visuel éditorial fixe de la maison mère FlexBet (50% gauche desktop, masqué sur mobile).
  * La personnalisation par marque (Plateforme Bet 1 / Bet 2) s'applique après authentification.
  */
 export function LoginArtworkPanel() {
+  const { t } = useLanguage();
+
   return (
     <section
-      aria-label="Présentation FlexBet Retention AI"
+      aria-label={t("Présentation FlexBet Retention AI", "FlexBet Retention AI overview")}
       className="relative hidden lg:flex lg:min-h-full w-full flex-col justify-between overflow-hidden rounded-[28px] bg-[#0B0A0E] p-10 xl:p-12 text-[#FCFBFA] shadow-[0_24px_70px_-24px_rgba(18,18,21,0.45)]"
     >
       {/* Dégradés fluides et rubans vectoriels aux couleurs FlexBet (#B10036) */}
@@ -80,16 +84,18 @@ export function LoginArtworkPanel() {
       {/* Titre éditorial en bas */}
       <div className="relative z-10 mt-10 lg:mt-auto space-y-4">
         <h2 className="font-serif text-[2.15rem] sm:text-[2.85rem] xl:text-[3.35rem] font-medium leading-[1.06] tracking-[-0.02em] text-white">
-          Anticipez
+          {t("Anticipez", "Anticipate")}
           <br />
-          le décrochage
+          {t("le décrochage", "player churn")}
           <br />
-          avant l&apos;heure.
+          {t("avant l'heure.", "before it happens.")}
         </h2>
 
         <p className="max-w-md text-xs sm:text-sm leading-relaxed text-white/75">
-          Détectez les signaux faibles de perte d&apos;activité, priorisez la valeur
-          à risque en USD et orchestrez vos campagnes multi-marques.
+          {t(
+            "Détectez les signaux faibles de perte d'activité, priorisez les joueurs à risque et orchestrez vos campagnes multi-marques.",
+            "Detect early inactivity signals, prioritize at-risk players, and orchestrate your multi-brand retention campaigns."
+          )}
         </p>
       </div>
     </section>

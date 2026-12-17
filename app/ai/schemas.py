@@ -62,6 +62,7 @@ class CampaignGenerateRequest(BaseModel):
     featured_match_id: str | None = Field(default=None, max_length=120)
     lever: str = Field(default="Réactivation Match Phare & Rétention", min_length=2, max_length=120)
     promo_note: str | None = Field(default=None, max_length=200)
+    language: Literal["fr", "en"] = "fr"
     use_prod_fallback: bool = False
 
 

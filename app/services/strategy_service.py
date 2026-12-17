@@ -88,13 +88,28 @@ def generate_tenant_campaign(
             status_code=400,
         )
 
+    is_en = (req.language or "fr").lower() == "en"
     persona_filter = None if is_all_personas else clean_persona
-    persona_label = "Tous les profils" if is_all_personas else clean_persona
-    risk_labels = {
-        "Critique": "Départs urgents",
-        "Modéré": "À surveiller",
-        "at_risk": "Tous à risque",
-    }
+    if is_en:
+        persona_en_map = {
+            "VIP / High-Rollers à Sécuriser": "VIP / High-Rollers to Retain",
+            "Parieurs Sportifs Fidèles": "Loyal Sports Bettors",
+            "Passionnés Casino & Crash Games": "Casino & Crash Games Players",
+            "Parieurs Sportifs Volatils (À Fidéliser)": "Volatile Sports Bettors",
+        }
+        persona_label = "All profiles" if is_all_personas else persona_en_map.get(clean_persona, clean_persona)
+        risk_labels = {
+            "Critique": "Urgent departures",
+            "Modéré": "To monitor",
+            "at_risk": "All at risk",
+        }
+    else:
+        persona_label = "Tous les profils" if is_all_personas else clean_persona
+        risk_labels = {
+            "Critique": "Départs urgents",
+            "Modéré": "À surveiller",
+            "at_risk": "Tous à risque",
+        }
     risk_label = risk_labels.get(req.risk_scope, req.risk_scope)
 
     # Charge jusqu'à 2000 matchs pour retrouver n'importe quel match choisi en Page 3
@@ -167,7 +182,8 @@ def generate_tenant_campaign(
     payments = json.loads(tenant.get("payment_methods_json") or "[]")
     raw_domain = str(tenant.get("domain") or "").strip()
     is_local_domain = not raw_domain or raw_domain.endswith(".local")
-    brand_url = "[LIEN DE VOTRE PLATEFORME]" if is_local_domain else f"https://{raw_domain}"
+    default_url_placeholder = "[YOUR PLATFORM LINK]" if is_en else "[LIEN DE VOTRE PLATEFORME]"
+    brand_url = default_url_placeholder if is_local_domain else f"https://{raw_domain}"
 
     match_lines = [
         (
@@ -179,18 +195,32 @@ def generate_tenant_campaign(
     ]
 
     chosen_match_note = (
-        f"- Match phare imposé par le marketeur : {chosen_match['home_team']} vs {chosen_match['away_team']} ({chosen_match['competition']}) — mets obligatoirement ce match au cœur du SMS et en 1re position.\n"
-        if chosen_match is not None
-        else ""
+        f"- Featured match required by marketer: {chosen_match['home_team']} vs {chosen_match['away_team']} ({chosen_match['competition']}) — focus the SMS on this match and place it first.\n"
+        if is_en and chosen_match is not None
+        else (
+            f"- Match phare imposé par le marketeur : {chosen_match['home_team']} vs {chosen_match['away_team']} ({chosen_match['competition']}) — mets obligatoirement ce match au cœur du SMS et en 1re position.\n"
+            if chosen_match is not None
+            else ""
+        )
     )
 
-    promo_instruction = (
-        f"Offre précisée par le marketeur : {req.promo_note.strip()}"
-        if req.promo_note and req.promo_note.strip()
-        else "Aucune promo prédéfinie : garde le SMS générique autour du match avec la balise [Ajouter promo/offre dispo sur la plateforme si nécessaire]."
-    )
+    if is_en:
+        promo_instruction = (
+            f"Promotion specified by marketer: {req.promo_note.strip()}"
+            if req.promo_note and req.promo_note.strip()
+            else "No predefined promo: keep the SMS match-focused and include the tag [Add active platform promo/offer if needed]."
+        )
+        lang_instruction = "LANGUAGE: Write ALL JSON text fields and the SMS strictly in clear, natural English."
+    else:
+        promo_instruction = (
+            f"Offre précisée par le marketeur : {req.promo_note.strip()}"
+            if req.promo_note and req.promo_note.strip()
+            else "Aucune promo prédéfinie : garde le SMS générique autour du match avec la balise [Ajouter promo/offre dispo sur la plateforme si nécessaire]."
+        )
+        lang_instruction = "LANGUE : Rédige tous les champs JSON et le SMS en français professionnel simple."
 
     user_prompt = f"""
+{lang_instruction}
 Rédige le MarketingBriefV2 complet pour cette enseigne :
 - Marque : {tenant['name']} (lien du site : {brand_url}, pays : {tenant['country_code']}, devise : {tenant['currency']})
 - Moyens de paiement locaux : {', '.join(payments) or 'Standard'}
@@ -207,12 +237,20 @@ Rédige le MarketingBriefV2 complet pour cette enseigne :
 """.strip()
 
     try:
+        active_system_prompt = (
+            SYSTEM_PROMPT.replace(
+                "rédige toute la réponse JSON en français professionnel, simple et actionnable.",
+                "write all JSON text fields and the SMS strictly in clear, natural English.",
+            )
+            if is_en
+            else SYSTEM_PROMPT
+        )
         if generator_fn is not None:
-            brief, model_used = generator_fn(user_prompt, SYSTEM_PROMPT, MarketingBriefV2, req.use_prod_fallback)
+            brief, model_used = generator_fn(user_prompt, active_system_prompt, MarketingBriefV2, req.use_prod_fallback)
         else:
             brief, model_used = generate_structured_output(
                 user_prompt=user_prompt,
-                system_prompt=SYSTEM_PROMPT,
+                system_prompt=active_system_prompt,
                 response_schema=MarketingBriefV2,
                 use_prod_fallback=req.use_prod_fallback,
             )
@@ -232,14 +270,14 @@ Rédige le MarketingBriefV2 complet pour cette enseigne :
     if is_local_domain and raw_domain:
         sms_clean = re.sub(
             rf"https?://(?:www\.)?{re.escape(raw_domain)}\S*",
-            "[LIEN DE VOTRE PLATEFORME]",
+            default_url_placeholder,
             sms_clean,
             flags=re.IGNORECASE,
         )
-        sms_clean = sms_clean.replace(raw_domain, "[LIEN DE VOTRE PLATEFORME]")
-        brief.sms_draft.target_url = "[LIEN DE VOTRE PLATEFORME]"
+        sms_clean = sms_clean.replace(raw_domain, default_url_placeholder)
+        brief.sms_draft.target_url = default_url_placeholder
     if (not req.promo_note or not req.promo_note.strip()) and "promo" not in sms_clean.lower():
-        note = " [Ajouter promo/offre dispo si nécessaire]"
+        note = " [Add active promo/offer if needed]" if is_en else " [Ajouter promo/offre dispo si nécessaire]"
         if len(sms_clean) + len(note) <= 320:
             sms_clean = sms_clean + note
         else:

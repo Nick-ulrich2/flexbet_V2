@@ -1,5 +1,6 @@
 import type { Metadata } from "next";
 import { Playfair_Display, Plus_Jakarta_Sans } from "next/font/google";
+import { LanguageProvider } from "@/lib/i18n";
 import "./globals.css";
 
 const plusJakarta = Plus_Jakarta_Sans({
@@ -30,7 +31,7 @@ export default function RootLayout({
       className={`${plusJakarta.variable} ${playfairDisplay.variable} h-full antialiased`}
     >
       <body className="min-h-full bg-[#FCFBFA] text-[#121215] font-sans selection:bg-[#B10036]/15 selection:text-[#B10036]">
-        {children}
+        <LanguageProvider>{children}</LanguageProvider>
       </body>
     </html>
   );

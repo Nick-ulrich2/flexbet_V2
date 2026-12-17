@@ -1,7 +1,7 @@
 "use client";
 
 import { useRouter } from "next/navigation";
-import { useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 import {
   AlertTriangle,
   Calendar,
@@ -31,6 +31,7 @@ import {
   generateCampaign,
   updateCampaignSms,
 } from "@/lib/api";
+import { translatePersona, useLanguage } from "@/lib/i18n";
 import { clearSession, readSession, type StoredSession } from "@/lib/session";
 import type {
   CampaignItem,
@@ -43,26 +44,12 @@ type ViewTab = "new" | "list";
 type RiskScope = "Critique" | "Modéré" | "at_risk";
 type MatchChoiceMode = "auto" | "pick";
 
-const PROMO_TAG = "[Ajouter promo/offre dispo sur la plateforme si nécessaire]";
-
-function formatCount(val: number): string {
-  return val.toLocaleString("fr-FR");
-}
-
-function formatShortDate(iso: string | null | undefined): string {
-  if (!iso) return "";
-  const parsed = new Date(iso);
-  if (Number.isNaN(parsed.getTime())) return "";
-  return parsed.toLocaleDateString("fr-FR", {
-    day: "2-digit",
-    month: "short",
-    hour: "2-digit",
-    minute: "2-digit",
-  });
-}
+const PROMO_TAG_FR = "[Ajouter promo/offre dispo sur la plateforme si nécessaire]";
+const PROMO_TAG_EN = "[Add active platform promo/offer if needed]";
 
 export default function CampaignsPage() {
   const router = useRouter();
+  const { lang, locale, t } = useLanguage();
   const [session, setSession] = useState<StoredSession | null>(null);
   const [summary, setSummary] = useState<ChurnSummary | null>(null);
   const [personas, setPersonas] = useState<PersonaSummary[]>([]);
@@ -98,6 +85,26 @@ export default function CampaignsPage() {
     type: "success" | "error";
     text: string;
   } | null>(null);
+
+  const formatCount = useCallback(
+    (val: number) => val.toLocaleString(locale),
+    [locale]
+  );
+
+  const formatShortDate = useCallback(
+    (iso: string | null | undefined) => {
+      if (!iso) return "";
+      const parsed = new Date(iso);
+      if (Number.isNaN(parsed.getTime())) return "";
+      return parsed.toLocaleDateString(locale, {
+        day: "2-digit",
+        month: "short",
+        hour: "2-digit",
+        minute: "2-digit",
+      });
+    },
+    [locale]
+  );
 
   useEffect(() => {
     const stored = readSession();
@@ -141,7 +148,6 @@ export default function CampaignsPage() {
           setMatches(loadedMatches);
         }
 
-        // Pré-remplissage depuis Page 2 (?persona=...&risk=...)
         if (personaParam) {
           if (personaParam.toUpperCase() === "ALL") {
             setTargetPersona("ALL");
@@ -157,7 +163,6 @@ export default function CampaignsPage() {
           setRiskScope(riskParam);
         }
 
-        // Pré-remplissage depuis Page 3 (?matchId=...&match=...)
         if (matchIdParam || matchLabelParam) {
           const found = loadedMatches.find(
             (m) =>
@@ -239,7 +244,7 @@ export default function CampaignsPage() {
           }
         }
       } catch {
-        // Ignorer si les matchs ne sont pas encore disponibles
+        // Ignore if no matches loaded yet
       }
     }
     void loadMatchesLazy();
@@ -248,7 +253,6 @@ export default function CampaignsPage() {
     };
   }, [activeTab, session, matches.length]);
 
-  // Calculs exacts alignés à 100 % sur la Page 2 (hors joueurs protégés)
   const audienceCounts = useMemo(() => {
     const scopeRows =
       targetPersona === "ALL"
@@ -317,24 +321,30 @@ export default function CampaignsPage() {
     if (!session || personas.length === 0) {
       setFeedback({
         type: "error",
-        text: "Importez d'abord une liste de joueurs sur la Vue d'ensemble avant de générer une campagne.",
+        text: t(
+          "Importez d'abord une liste de joueurs sur la Vue d'ensemble avant de générer une campagne.",
+          "Import a player list on Overview first before generating a campaign."
+        ),
       });
       return;
     }
     if (selectedAudienceCount === 0) {
       setFeedback({
         type: "error",
-        text: "Aucun joueur contactable ne correspond à cette sélection. Choisissez une autre priorité ou «Tous les profils».",
+        text: t(
+          "Aucun joueur contactable ne correspond à cette sélection. Choisissez une autre priorité ou «Tous les profils».",
+          "No contactable players match this selection. Choose another priority or \"All profiles\"."
+        ),
       });
       return;
     }
 
     const leverText =
       chosenMatch !== null
-        ? `Réactivation sur ${chosenMatch.home_team} vs ${chosenMatch.away_team} (${chosenMatch.competition})`
+        ? `${t("Réactivation sur", "Reactivation on")} ${chosenMatch.home_team} vs ${chosenMatch.away_team} (${chosenMatch.competition})`
         : riskScope === "Modéré"
-          ? "Fidélisation préventive avant décrochage"
-          : "Réactivation urgente sur les grands matchs du moment";
+          ? t("Fidélisation préventive avant décrochage", "Early retention before churn")
+          : t("Réactivation urgente sur les grands matchs du moment", "Urgent reactivation on top matches");
 
     setGenerating(true);
     setFeedback(null);
@@ -348,6 +358,7 @@ export default function CampaignsPage() {
           featured_match_id: chosenMatch?.external_match_id,
           lever: leverText,
           promo_note: promoNote.trim() || undefined,
+          language: lang,
           use_prod_fallback: false,
         }
       );
@@ -374,9 +385,10 @@ export default function CampaignsPage() {
       setCopied(false);
       setFeedback({
         type: "success",
-        text: `Campagne prête : SMS rédigé + ${formatCount(
-          created.exported_targets_count
-        )} joueurs dans l'Excel (joueurs protégés exclus).`,
+        text: t(
+          `Campagne prête : SMS rédigé + ${formatCount(created.exported_targets_count)} joueurs dans l'Excel (joueurs protégés exclus).`,
+          `Campaign ready: SMS drafted + ${formatCount(created.exported_targets_count)} players in Excel (protected players excluded).`
+        ),
       });
     } catch (err) {
       setFeedback({
@@ -384,7 +396,10 @@ export default function CampaignsPage() {
         text:
           err instanceof ApiError
             ? err.message
-            : "Échec de la génération avec l'IA.",
+            : t(
+                "Échec de la génération avec l'IA.",
+                "AI campaign generation failed."
+              ),
       });
     } finally {
       setGenerating(false);
@@ -404,7 +419,7 @@ export default function CampaignsPage() {
       );
       setFeedback({
         type: "success",
-        text: `Fichier téléchargé : ${filename}`,
+        text: t(`Fichier téléchargé : ${filename}`, `File downloaded: ${filename}`),
       });
     } catch (err) {
       setFeedback({
@@ -412,7 +427,10 @@ export default function CampaignsPage() {
         text:
           err instanceof ApiError
             ? err.message
-            : `Impossible de télécharger le fichier ${kind.toUpperCase()}.`,
+            : t(
+                `Impossible de télécharger le fichier ${kind.toUpperCase()}.`,
+                `Unable to download ${kind.toUpperCase()} file.`
+              ),
       });
     } finally {
       setExportingKind(null);
@@ -458,7 +476,10 @@ export default function CampaignsPage() {
       );
       setFeedback({
         type: "success",
-        text: "SMS enregistré et mis à jour dans le PDF et les futurs e-mails.",
+        text: t(
+          "SMS enregistré et mis à jour dans le PDF et les futurs e-mails.",
+          "SMS saved and updated in the PDF and future emails."
+        ),
       });
     } catch (err) {
       setFeedback({
@@ -466,7 +487,7 @@ export default function CampaignsPage() {
         text:
           err instanceof ApiError
             ? err.message
-            : "Impossible d'enregistrer le SMS.",
+            : t("Impossible d'enregistrer le SMS.", "Unable to save SMS."),
       });
     } finally {
       setSavingSms(false);
@@ -480,31 +501,37 @@ export default function CampaignsPage() {
     selectedCampaign?.sms_target_url &&
     !selectedCampaign.sms_target_url.includes(".local")
       ? selectedCampaign.sms_target_url
-      : "[LIEN DE VOTRE PLATEFORME]";
+      : t("[LIEN DE VOTRE PLATEFORME]", "[YOUR PLATFORM LINK]");
 
   const smsCharCount = editableSms.length;
   const smsSegments = Math.max(1, Math.ceil(smsCharCount / 160));
-  const hasPromoTag = editableSms.includes(PROMO_TAG);
+  const activePromoTag = editableSms.includes(PROMO_TAG_FR)
+    ? PROMO_TAG_FR
+    : editableSms.includes(PROMO_TAG_EN)
+      ? PROMO_TAG_EN
+      : null;
 
   if (!session) {
     return (
       <main className="flex min-h-screen items-center justify-center bg-[#FCFBFA] text-sm text-[#6B7280]">
-        Chargement...
+        {t("Chargement...", "Loading...")}
       </main>
     );
   }
 
   return (
     <AppShell tenant={session.tenant} user={session.user} token={session.token}>
-      {/* En-tête simple avec 2 onglets exclusifs */}
+      {/* En-tête avec un SEUL bouton Nouvelle campagne en haut */}
       <div className="mb-7 flex flex-col gap-4 md:flex-row md:items-center md:justify-between">
         <div>
           <h1 className="font-serif text-3xl sm:text-[2.2rem] font-semibold tracking-[-0.02em] text-[#121215]">
-            Campagnes &amp; SMS IA
+            {t("Campagnes & SMS IA", "AI Campaigns & SMS")}
           </h1>
           <p className="mt-1 text-sm text-[#6B7280]">
-            Préparez vos messages SMS et vos listes de joueurs à contacter sur
-            &laquo;{session.tenant.name}&raquo;.
+            {t(
+              `Préparez vos messages SMS et vos listes de joueurs à contacter sur «${session.tenant.name}».`,
+              `Prepare SMS messages and player target lists for "${session.tenant.name}".`
+            )}
           </p>
         </div>
 
@@ -514,12 +541,12 @@ export default function CampaignsPage() {
             onClick={() => setActiveTab("new")}
             className={`inline-flex cursor-pointer items-center gap-2 rounded-lg px-4 py-2 text-xs sm:text-sm font-semibold transition-colors ${
               activeTab === "new"
-                ? "bg-[#B10036] text-white"
+                ? "bg-[#121215] text-white"
                 : "text-[#374151] hover:bg-[#F9FAFB]"
             }`}
           >
             <Plus className="h-4 w-4" />
-            <span>Nouvelle campagne</span>
+            <span>{t("Nouvelle campagne", "New campaign")}</span>
           </button>
 
           <button
@@ -532,7 +559,9 @@ export default function CampaignsPage() {
             }`}
           >
             <FolderOpen className="h-4 w-4" />
-            <span>Mes campagnes ({campaigns.length})</span>
+            <span>
+              {t("Mes campagnes", "My campaigns")} ({campaigns.length})
+            </span>
           </button>
         </div>
       </div>
@@ -559,7 +588,7 @@ export default function CampaignsPage() {
             onClick={() => setFeedback(null)}
             className="text-xs font-medium text-[#4B5563] hover:text-[#121215]"
           >
-            Fermer
+            {t("Fermer", "Close")}
           </button>
         </div>
       )}
@@ -572,7 +601,7 @@ export default function CampaignsPage() {
       ) : activeTab === "new" ? (
         /* ================= VUE 1 : NOUVELLE CAMPAGNE EN 3 ÉTAPES ================= */
         <form onSubmit={handleGenerate} className="mx-auto max-w-3xl space-y-6">
-          {/* ÉTAPE 1 : QUI CONTACTER */}
+          {/* ÉTAPE 1 */}
           <section className="rounded-2xl border border-[#E5E7EB] bg-white p-5 sm:p-6 shadow-[0_1px_3px_rgba(18,18,21,0.04)]">
             <div className="flex items-center gap-3">
               <span className="flex h-7 w-7 shrink-0 items-center justify-center rounded-full bg-[#121215] text-xs font-bold text-white">
@@ -580,11 +609,13 @@ export default function CampaignsPage() {
               </span>
               <div>
                 <h2 className="font-serif text-xl font-semibold text-[#121215]">
-                  Qui voulez-vous contacter ?
+                  {t("Qui voulez-vous contacter ?", "Who do you want to contact?")}
                 </h2>
                 <p className="text-xs text-[#6B7280]">
-                  Les chiffres ci-dessous correspondent exactement aux listes de
-                  la Vue d&apos;ensemble.
+                  {t(
+                    "Les chiffres ci-dessous correspondent exactement aux listes de la Vue d'ensemble.",
+                    "These numbers match the exact contactable counts on the Overview page."
+                  )}
                 </p>
               </div>
             </div>
@@ -595,7 +626,7 @@ export default function CampaignsPage() {
                   htmlFor="camp-persona"
                   className="mb-1.5 block text-xs font-semibold text-[#1F2937]"
                 >
-                  Profil de joueurs
+                  {t("Profil de joueurs", "Player profile")}
                 </label>
                 <select
                   id="camp-persona"
@@ -605,11 +636,13 @@ export default function CampaignsPage() {
                   className="w-full rounded-xl border border-[#D1D5DB] bg-white px-3.5 py-2.5 text-sm font-medium text-[#121215] focus:border-[#B10036] focus:outline-none"
                 >
                   {personas.length === 0 ? (
-                    <option value="ALL">Aucun profil analysé</option>
+                    <option value="ALL">
+                      {t("Aucun profil analysé", "No profile analyzed")}
+                    </option>
                   ) : (
                     <>
                       <option value="ALL">
-                        Tous les profils réunis (
+                        {t("Tous les profils réunis", "All profiles combined")} (
                         {formatCount(
                           personas.reduce(
                             (acc, p) =>
@@ -617,12 +650,13 @@ export default function CampaignsPage() {
                             0
                           )
                         )}{" "}
-                        à risque)
+                        {t("à risque", "at risk")})
                       </option>
                       {personas.map((p) => (
                         <option key={p.persona} value={p.persona}>
-                          {p.persona} ({formatCount(p.critical_count)} urgents ·{" "}
-                          {formatCount(p.moderate_count)} à surveiller)
+                          {translatePersona(p.persona, lang)} (
+                          {formatCount(p.critical_count)} {t("urgents", "urgent")} ·{" "}
+                          {formatCount(p.moderate_count)} {t("à surveiller", "to monitor")})
                         </option>
                       ))}
                     </>
@@ -632,27 +666,36 @@ export default function CampaignsPage() {
 
               <div>
                 <p className="mb-2 text-xs font-semibold text-[#1F2937]">
-                  Niveau de priorité
+                  {t("Niveau de priorité", "Priority level")}
                 </p>
                 <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
                   {(
                     [
                       {
                         id: "Critique" as const,
-                        title: "Départs urgents",
-                        desc: "Joueurs prêts à partir bientôt",
+                        title: t("Départs urgents", "Urgent departures"),
+                        desc: t(
+                          "Joueurs prêts à partir bientôt",
+                          "Players likely to leave soon"
+                        ),
                         count: audienceCounts.urgent,
                       },
                       {
                         id: "Modéré" as const,
-                        title: "À surveiller",
-                        desc: "Signes de baisse récente",
+                        title: t("À surveiller", "To monitor"),
+                        desc: t(
+                          "Signes de baisse récente",
+                          "Early signs of slowdown"
+                        ),
                         count: audienceCounts.moderate,
                       },
                       {
                         id: "at_risk" as const,
-                        title: "Tous à risque",
-                        desc: "Urgents + À surveiller réunis",
+                        title: t("Tous à risque", "All at risk"),
+                        desc: t(
+                          "Urgents + À surveiller réunis",
+                          "Urgent + To monitor combined"
+                        ),
                         count: audienceCounts.atRisk,
                       },
                     ]
@@ -684,27 +727,29 @@ export default function CampaignsPage() {
                 </div>
               </div>
 
-              {/* Encadré aperçu cohérence */}
               <div className="flex flex-col gap-2 rounded-xl border border-emerald-200 bg-emerald-50/70 px-4 py-3 text-xs text-emerald-950 sm:flex-row sm:items-center sm:justify-between">
                 <div className="flex items-center gap-2">
                   <Users className="h-4 w-4 shrink-0 text-emerald-700" />
                   <span>
                     <strong className="text-sm">
-                      {formatCount(selectedAudienceCount)} joueurs
+                      {formatCount(selectedAudienceCount)} {t("joueurs", "players")}
                     </strong>{" "}
-                    seront exportés dans votre fichier Excel pour recevoir le SMS.
+                    {t(
+                      "seront exportés dans votre fichier Excel pour recevoir le SMS.",
+                      "will be exported into your Excel file to receive the SMS."
+                    )}
                   </span>
                 </div>
                 <span className="inline-flex items-center gap-1.5 text-[11px] font-medium text-emerald-800">
                   <ShieldCheck className="h-3.5 w-3.5 shrink-0" />
-                  {formatCount(audienceCounts.segmentExcludedRg)} joueurs protégés
-                  exclus
+                  {formatCount(audienceCounts.segmentExcludedRg)}{" "}
+                  {t("joueurs protégés exclus", "protected players excluded")}
                 </span>
               </div>
             </div>
           </section>
 
-          {/* ÉTAPE 2 : QUEL MATCH METTRE EN AVANT */}
+          {/* ÉTAPE 2 */}
           <section className="rounded-2xl border border-[#E5E7EB] bg-white p-5 sm:p-6 shadow-[0_1px_3px_rgba(18,18,21,0.04)]">
             <div className="flex items-center gap-3">
               <span className="flex h-7 w-7 shrink-0 items-center justify-center rounded-full bg-[#121215] text-xs font-bold text-white">
@@ -712,11 +757,13 @@ export default function CampaignsPage() {
               </span>
               <div>
                 <h2 className="font-serif text-xl font-semibold text-[#121215]">
-                  Quel match mettre en avant ?
+                  {t("Quel match mettre en avant ?", "Which match should be featured?")}
                 </h2>
                 <p className="text-xs text-[#6B7280]">
-                  L&apos;IA mentionne le match et ses vraies cotes pour donner
-                  envie au joueur de revenir.
+                  {t(
+                    "L'IA mentionne le match et ses vraies cotes pour donner envie au joueur de revenir.",
+                    "AI highlights the match and its live odds to bring players back."
+                  )}
                 </p>
               </div>
             </div>
@@ -731,7 +778,10 @@ export default function CampaignsPage() {
                     : "border border-[#E5E7EB] bg-[#F9FAFB] text-[#374151] hover:bg-[#F3F4F6]"
                 }`}
               >
-                Laisser l&apos;IA choisir le meilleur match (recommandé)
+                {t(
+                  "Laisser l'IA choisir le meilleur match (recommandé)",
+                  "Let AI pick the best match (recommended)"
+                )}
               </button>
 
               <button
@@ -743,7 +793,8 @@ export default function CampaignsPage() {
                     : "border border-[#E5E7EB] bg-[#F9FAFB] text-[#374151] hover:bg-[#F3F4F6]"
                 }`}
               >
-                Choisir un match précis ({matches.length} disponibles)
+                {t("Choisir un match précis", "Pick a specific match")} ({matches.length}{" "}
+                {t("disponibles", "available")})
               </button>
             </div>
 
@@ -758,28 +809,35 @@ export default function CampaignsPage() {
                     type="search"
                     value={matchQuery}
                     onChange={(e) => setMatchQuery(e.target.value)}
-                    placeholder="Rechercher une équipe ou compétition..."
+                    placeholder={t(
+                      "Rechercher une équipe ou compétition...",
+                      "Search a team or competition..."
+                    )}
                     className="w-full rounded-xl border border-[#D1D5DB] bg-white py-2 pl-9 pr-3 text-xs sm:text-sm text-[#121215] placeholder:text-[#9CA3AF] focus:border-[#B10036] focus:outline-none"
                   />
                 </div>
 
                 {filteredMatches.length === 0 ? (
                   <p className="text-xs text-[#6B7280]">
-                    Aucun match trouvé pour cette recherche. Essayez un autre
-                    nom d&apos;équipe ou passez en mode automatique.
+                    {t(
+                      "Aucun match trouvé pour cette recherche. Essayez un autre nom d'équipe ou passez en mode automatique.",
+                      "No matches found. Try another team name or switch to automatic selection."
+                    )}
                   </p>
                 ) : (
                   <select
-                    aria-label="Sélectionner un match"
+                    aria-label={t("Sélectionner un match", "Select a match")}
                     value={chosenMatch?.external_match_id ?? ""}
                     onChange={(e) => setSelectedMatchId(e.target.value)}
                     className="w-full rounded-xl border border-[#D1D5DB] bg-white px-3 py-2.5 text-xs sm:text-sm font-medium text-[#121215] focus:border-[#B10036] focus:outline-none"
                   >
                     {filteredMatches.map((m) => {
                       const statusTag =
-                        m.match_status === "live" ? "[EN DIRECT] " : "";
+                        m.match_status === "live"
+                          ? `[${t("EN DIRECT", "LIVE")}] `
+                          : "";
                       const oddsText = m.odds?.["1"]
-                        ? ` · Cotes ${m.odds["1"]} / ${m.odds.X ?? "—"} / ${
+                        ? ` · ${t("Cotes", "Odds")} ${m.odds["1"]} / ${m.odds.X ?? "—"} / ${
                             m.odds["2"] ?? "—"
                           }`
                         : "";
@@ -801,7 +859,7 @@ export default function CampaignsPage() {
                   <div className="flex items-center gap-2 text-xs text-[#4B5563]">
                     <Trophy className="h-3.5 w-3.5 text-[#B10036]" />
                     <span>
-                      Match sélectionné :{" "}
+                      {t("Match sélectionné :", "Selected match:")}{" "}
                       <strong className="text-[#121215]">
                         {chosenMatch.home_team} vs {chosenMatch.away_team}
                       </strong>{" "}
@@ -813,7 +871,7 @@ export default function CampaignsPage() {
             )}
           </section>
 
-          {/* ÉTAPE 3 : PROMO FACULTATIVE + BOUTON GÉNÉRER */}
+          {/* ÉTAPE 3 */}
           <section className="rounded-2xl border border-[#E5E7EB] bg-white p-5 sm:p-6 shadow-[0_1px_3px_rgba(18,18,21,0.04)]">
             <div className="flex items-center gap-3">
               <span className="flex h-7 w-7 shrink-0 items-center justify-center rounded-full bg-[#121215] text-xs font-bold text-white">
@@ -821,14 +879,19 @@ export default function CampaignsPage() {
               </span>
               <div>
                 <h2 className="font-serif text-xl font-semibold text-[#121215]">
-                  Avez-vous une offre ou promo à mentionner ?{" "}
+                  {t(
+                    "Avez-vous une offre ou promo à mentionner ?",
+                    "Any offer or promo to mention?"
+                  )}{" "}
                   <span className="font-sans text-xs font-normal text-[#6B7280]">
-                    (facultatif)
+                    ({t("facultatif", "optional")})
                   </span>
                 </h2>
                 <p className="text-xs text-[#6B7280]">
-                  Si vous laissez ce champ vide, l&apos;IA mettra un petit repère
-                  dans le SMS pour que vous puissiez ajouter une promo plus tard.
+                  {t(
+                    "Si vous laissez ce champ vide, l'IA mettra un petit repère dans le SMS pour que vous puissiez ajouter une promo plus tard.",
+                    "If left blank, AI adds a clear placeholder in the SMS so you can insert a promo later."
+                  )}
                 </p>
               </div>
             </div>
@@ -839,15 +902,20 @@ export default function CampaignsPage() {
                 type="text"
                 value={promoNote}
                 onChange={(e) => setPromoNote(e.target.value)}
-                placeholder="Ex. Bonus 10% sur votre prochain dépôt aujourd'hui"
+                placeholder={t(
+                  "Ex. Bonus 10% sur votre prochain dépôt aujourd'hui",
+                  "e.g. 10% bonus on your next deposit today"
+                )}
                 className="w-full rounded-xl border border-[#D1D5DB] bg-[#FCFBFA] px-3.5 py-2.5 text-sm text-[#121215] placeholder:text-[#9CA3AF] focus:border-[#B10036] focus:bg-white focus:outline-none"
               />
             </div>
 
             <div className="mt-6 flex flex-col gap-3 border-t border-[#E5E7EB] pt-5 sm:flex-row sm:items-center sm:justify-between">
               <p className="text-xs text-[#6B7280]">
-                L&apos;IA génère le SMS, le plan PDF et votre liste Excel prête à
-                utiliser.
+                {t(
+                  "L'IA génère le SMS, le plan PDF et votre liste Excel prête à utiliser.",
+                  "AI generates the SMS, PDF action brief, and ready-to-use Excel target list."
+                )}
               </p>
 
               <button
@@ -866,25 +934,31 @@ export default function CampaignsPage() {
                 )}
                 <span>
                   {generating
-                    ? "Rédaction du SMS en cours..."
-                    : `Générer mon SMS et ma liste (${formatCount(
-                        selectedAudienceCount
-                      )} joueurs)`}
+                    ? t("Rédaction du SMS en cours...", "Drafting SMS...")
+                    : `${t(
+                        "Générer mon SMS et ma liste",
+                        "Generate SMS & target list"
+                      )} (${formatCount(selectedAudienceCount)} ${t(
+                        "joueurs",
+                        "players"
+                      )})`}
                 </span>
               </button>
             </div>
           </section>
         </form>
       ) : campaigns.length === 0 ? (
-        /* ================= AUCUNE CAMPAGNE POUR L'INSTANT ================= */
+        /* ================= AUCUNE CAMPAGNE ================= */
         <section className="mx-auto max-w-2xl rounded-2xl border border-dashed border-[#D1D5DB] bg-white p-10 text-center">
           <Sparkles className="mx-auto h-8 w-8 text-[#B10036]" />
           <h2 className="mt-3 font-serif text-xl font-semibold text-[#121215]">
-            Aucune campagne créée pour le moment
+            {t("Aucune campagne créée pour le moment", "No campaigns created yet")}
           </h2>
           <p className="mx-auto mt-2 max-w-md text-xs sm:text-sm text-[#6B7280]">
-            Créez votre première campagne en 3 étapes pour obtenir un SMS prêt à
-            envoyer et votre fichier Excel de joueurs.
+            {t(
+              "Créez votre première campagne en 3 étapes pour obtenir un SMS prêt à envoyer et votre fichier Excel de joueurs.",
+              "Create your first campaign in 3 steps to get a ready-to-send SMS and player Excel file."
+            )}
           </p>
           <button
             type="button"
@@ -892,47 +966,39 @@ export default function CampaignsPage() {
             className="mt-5 inline-flex cursor-pointer items-center gap-2 rounded-xl bg-[#B10036] px-5 py-2.5 text-sm font-semibold text-white hover:bg-[#8E002B]"
           >
             <Plus className="h-4 w-4" />
-            <span>Créer ma première campagne</span>
+            <span>{t("Créer ma première campagne", "Create my first campaign")}</span>
           </button>
         </section>
       ) : (
-        /* ================= VUE 2 : MES CAMPAGNES (LECTURE CLAIRE) ================= */
+        /* ================= VUE 2 : MES CAMPAGNES (SANS BOUTON DOUBLON) ================= */
         <div className="mx-auto max-w-4xl space-y-6">
-          {/* Sélecteur propre de campagne */}
-          <div className="flex flex-col gap-3 rounded-2xl border border-[#E5E7EB] bg-white p-4 sm:flex-row sm:items-center sm:justify-between shadow-[0_1px_3px_rgba(18,18,21,0.04)]">
-            <div className="flex flex-1 items-center gap-3">
-              <Calendar className="h-4 w-4 shrink-0 text-[#6B7280]" />
-              <select
-                aria-label="Choisir une campagne enregistrée"
-                value={selectedCampaign?.campaign_id ?? ""}
-                onChange={(e) => {
-                  const found = campaigns.find(
-                    (c) => c.campaign_id === e.target.value
-                  );
-                  if (found) selectCampaign(found);
-                }}
-                className="w-full rounded-xl border border-[#D1D5DB] bg-[#FCFBFA] px-3 py-2 text-xs sm:text-sm font-semibold text-[#121215] focus:border-[#B10036] focus:bg-white focus:outline-none"
-              >
-                {campaigns.map((c) => {
-                  const dt = formatShortDate(c.created_at_utc);
-                  return (
-                    <option key={c.campaign_id} value={c.campaign_id}>
-                      {dt ? `${dt} · ` : ""}
-                      {c.title} ({formatCount(c.exported_targets_count)} joueurs)
-                    </option>
-                  );
-                })}
-              </select>
-            </div>
-
-            <button
-              type="button"
-              onClick={() => setActiveTab("new")}
-              className="inline-flex cursor-pointer items-center justify-center gap-1.5 rounded-xl bg-[#B10036] px-4 py-2 text-xs font-semibold text-white hover:bg-[#8E002B]"
+          <div className="flex items-center gap-3 rounded-2xl border border-[#E5E7EB] bg-white p-4 shadow-[0_1px_3px_rgba(18,18,21,0.04)]">
+            <Calendar className="h-4 w-4 shrink-0 text-[#6B7280]" />
+            <select
+              aria-label={t(
+                "Choisir une campagne enregistrée",
+                "Select a saved campaign"
+              )}
+              value={selectedCampaign?.campaign_id ?? ""}
+              onChange={(e) => {
+                const found = campaigns.find(
+                  (c) => c.campaign_id === e.target.value
+                );
+                if (found) selectCampaign(found);
+              }}
+              className="w-full rounded-xl border border-[#D1D5DB] bg-[#FCFBFA] px-3 py-2 text-xs sm:text-sm font-semibold text-[#121215] focus:border-[#B10036] focus:bg-white focus:outline-none"
             >
-              <Plus className="h-3.5 w-3.5" />
-              <span>Nouvelle campagne</span>
-            </button>
+              {campaigns.map((c) => {
+                const dt = formatShortDate(c.created_at_utc);
+                return (
+                  <option key={c.campaign_id} value={c.campaign_id}>
+                    {dt ? `${dt} · ` : ""}
+                    {c.title} ({formatCount(c.exported_targets_count)}{" "}
+                    {t("joueurs", "players")})
+                  </option>
+                );
+              })}
+            </select>
           </div>
 
           {selectedCampaign && (
@@ -948,11 +1014,11 @@ export default function CampaignsPage() {
                           selectedCampaign.brief
                             ?.responsible_gambling_excluded_count ?? 0
                         )}{" "}
-                        joueurs protégés exclus
+                        {t("joueurs protégés exclus", "protected players excluded")}
                       </span>
                       <span className="inline-flex items-center gap-1.5 rounded-full border border-[#E5E7EB] bg-[#F9FAFB] px-2.5 py-1 text-[11px] font-semibold text-[#121215]">
                         {formatCount(selectedCampaign.exported_targets_count)}{" "}
-                        joueurs à contacter
+                        {t("joueurs à contacter", "players to contact")}
                       </span>
                     </div>
 
@@ -960,7 +1026,7 @@ export default function CampaignsPage() {
                       {selectedCampaign.title}
                     </h2>
                     <p className="mt-1 text-xs text-[#6B7280]">
-                      Cible :{" "}
+                      {t("Cible :", "Target:")}{" "}
                       <strong className="text-[#121215]">
                         {selectedCampaign.target_segment}
                       </strong>
@@ -979,7 +1045,7 @@ export default function CampaignsPage() {
                       ) : (
                         <FileText className="h-3.5 w-3.5 text-[#B10036]" />
                       )}
-                      <span>Télécharger le plan (PDF)</span>
+                      <span>{t("Télécharger le plan (PDF)", "Download brief (PDF)")}</span>
                     </button>
 
                     <button
@@ -993,7 +1059,9 @@ export default function CampaignsPage() {
                       ) : (
                         <FileSpreadsheet className="h-3.5 w-3.5 text-emerald-700" />
                       )}
-                      <span>Télécharger la liste (Excel)</span>
+                      <span>
+                        {t("Télécharger la liste (Excel)", "Download list (Excel)")}
+                      </span>
                     </button>
                   </div>
                 </div>
@@ -1004,24 +1072,29 @@ export default function CampaignsPage() {
                 <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
                   <div>
                     <h3 className="font-serif text-xl font-semibold text-[#121215]">
-                      SMS prêt à envoyer
+                      {t("SMS prêt à envoyer", "Ready-to-send SMS")}
                     </h3>
                     <p className="text-xs text-[#6B7280]">
-                      Modifiez le texte si besoin, enregistrez, puis copiez-le
-                      dans votre outil d&apos;envoi SMS.
+                      {t(
+                        "Modifiez le texte si besoin, enregistrez, puis copiez-le dans votre outil d'envoi SMS.",
+                        "Edit if needed, save, then copy it into your SMS sending tool."
+                      )}
                     </p>
                   </div>
 
                   <span className="rounded-full border border-[#E5E7EB] bg-[#F9FAFB] px-3 py-1 text-xs font-medium text-[#374151] tabular-nums">
-                    {smsCharCount} / 160 caractères · {smsSegments} SMS
+                    {smsCharCount} / 160 {t("caractères", "chars")} · {smsSegments} SMS
                   </span>
                 </div>
 
-                {hasPromoTag && (
+                {activePromoTag && (
                   <p className="mb-3 rounded-xl border border-amber-200 bg-amber-50 px-3.5 py-2 text-xs text-amber-900">
-                    Pensez à remplacer{" "}
-                    <strong>{PROMO_TAG}</strong> par votre code promo ou à
-                    effacer cette mention avant l&apos;envoi.
+                    {t("Pensez à remplacer", "Remember to replace")}{" "}
+                    <strong>{activePromoTag}</strong>{" "}
+                    {t(
+                      "par votre code promo ou à effacer cette mention avant l'envoi.",
+                      "with your promo code or remove this note before sending."
+                    )}
                   </p>
                 )}
 
@@ -1029,16 +1102,14 @@ export default function CampaignsPage() {
                   rows={4}
                   value={editableSms}
                   onChange={(e) => setEditableSms(e.target.value)}
-                  aria-label="Texte du SMS marketing"
+                  aria-label={t("Texte du SMS marketing", "Marketing SMS text")}
                   className="w-full rounded-xl border border-[#D1D5DB] bg-[#FCFBFA] p-4 text-sm leading-relaxed text-[#121215] focus:border-[#B10036] focus:bg-white focus:outline-none"
                 />
 
                 <div className="mt-3 flex flex-wrap items-center justify-between gap-3">
                   <span className="text-xs text-[#6B7280]">
-                    Lien inclus :{" "}
-                    <strong className="text-[#121215]">
-                      {displayTargetUrl}
-                    </strong>
+                    {t("Lien inclus :", "Included link:")}{" "}
+                    <strong className="text-[#121215]">{displayTargetUrl}</strong>
                   </span>
 
                   <div className="flex flex-wrap items-center gap-2">
@@ -1058,7 +1129,9 @@ export default function CampaignsPage() {
                         <Save className="h-3.5 w-3.5" />
                       )}
                       <span>
-                        {savingSms ? "Enregistrement..." : "Enregistrer"}
+                        {savingSms
+                          ? t("Enregistrement...", "Saving...")
+                          : t("Enregistrer", "Save")}
                       </span>
                     </button>
 
@@ -1072,21 +1145,21 @@ export default function CampaignsPage() {
                       ) : (
                         <Copy className="h-3.5 w-3.5" />
                       )}
-                      <span>{copied ? "Copié !" : "Copier le SMS"}</span>
+                      <span>{copied ? t("Copié !", "Copied!") : t("Copier le SMS", "Copy SMS")}</span>
                     </button>
                   </div>
                 </div>
               </section>
 
-              {/* CARTE 3 : PLAN D'ACTION STRUCTURÉ */}
+              {/* CARTE 3 : PLAN D'ACTION */}
               <section className="rounded-2xl border border-[#E5E7EB] bg-white p-5 sm:p-6 shadow-[0_1px_3px_rgba(18,18,21,0.04)] space-y-5">
                 <h3 className="font-serif text-xl font-semibold text-[#121215]">
-                  Plan d&apos;action pour l&apos;équipe
+                  {t("Plan d'action pour l'équipe", "Team action plan")}
                 </h3>
 
                 <div className="rounded-xl border border-[#E5E7EB] bg-[#FCFBFA] p-4">
                   <p className="text-[11px] font-semibold uppercase tracking-wide text-[#6B7280]">
-                    Objectif
+                    {t("Objectif", "Objective")}
                   </p>
                   <p className="mt-1 text-sm text-[#121215]">
                     {selectedCampaign.brief?.campaign_objective}
@@ -1096,7 +1169,7 @@ export default function CampaignsPage() {
                 {selectedCampaign.brief?.featured_matches?.length > 0 && (
                   <div>
                     <h4 className="text-xs font-semibold uppercase tracking-wide text-[#6B7280]">
-                      Match(s) mis en avant
+                      {t("Match(s) mis en avant", "Featured match(es)")}
                     </h4>
                     <div className="mt-2 grid grid-cols-1 gap-3 sm:grid-cols-2">
                       {selectedCampaign.brief.featured_matches.map((m, idx) => (
@@ -1122,7 +1195,7 @@ export default function CampaignsPage() {
                 <div className="grid grid-cols-1 gap-5 sm:grid-cols-2">
                   <div>
                     <h4 className="text-xs font-semibold uppercase tracking-wide text-[#6B7280]">
-                      Étapes à suivre
+                      {t("Étapes à suivre", "Action steps")}
                     </h4>
                     <ol className="mt-2 list-decimal space-y-1.5 pl-4 text-xs text-[#374151]">
                       {(
@@ -1135,7 +1208,7 @@ export default function CampaignsPage() {
 
                   <div>
                     <h4 className="text-xs font-semibold uppercase tracking-wide text-[#6B7280]">
-                      Règles &amp; paiements locaux
+                      {t("Règles & paiements locaux", "Compliance & local payments")}
                     </h4>
                     <ul className="mt-2 list-disc space-y-1.5 pl-4 text-xs text-[#374151]">
                       {(selectedCampaign.brief?.compliance_guardrails ?? []).map(

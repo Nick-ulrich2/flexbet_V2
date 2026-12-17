@@ -366,6 +366,7 @@ export async function generateCampaign(
     featured_match_id?: string;
     lever: string;
     promo_note?: string;
+    language?: "fr" | "en";
     use_prod_fallback?: boolean;
   }
 ): Promise<CampaignGenerateResponse> {

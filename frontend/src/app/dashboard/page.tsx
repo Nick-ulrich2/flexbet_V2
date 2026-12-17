@@ -30,6 +30,12 @@ import {
   importPlayersCsv,
   trainChurnModel,
 } from "@/lib/api";
+import {
+  translatePersona,
+  translateReason,
+  translateRiskLevel,
+  useLanguage,
+} from "@/lib/i18n";
 import { clearSession, readSession, type StoredSession } from "@/lib/session";
 import type { ChurnSummary, ChurnTarget, WorkspaceContext } from "@/lib/types";
 
@@ -37,17 +43,9 @@ type ListCategory = "moderate" | "urgent" | "never_contact";
 
 const PAGE_SIZE = 15;
 
-function formatCount(value: number): string {
-  return value.toLocaleString("fr-FR");
-}
-
-function formatPct(part: number, total: number): string {
-  if (!total) return "0 %";
-  return `${((part / total) * 100).toFixed(1).replace(".", ",")} %`;
-}
-
 export default function DashboardPage() {
   const router = useRouter();
+  const { lang, locale, t } = useLanguage();
   const fileInputRef = useRef<HTMLInputElement>(null);
 
   const [session, setSession] = useState<StoredSession | null>(null);
@@ -81,6 +79,20 @@ export default function DashboardPage() {
     type: "success" | "error";
     text: string;
   } | null>(null);
+
+  const formatCount = useCallback(
+    (value: number) => value.toLocaleString(locale),
+    [locale]
+  );
+
+  const formatPct = useCallback(
+    (part: number, total: number) => {
+      if (!total) return "0 %";
+      const val = ((part / total) * 100).toFixed(1);
+      return lang === "en" ? `${val}%` : `${val.replace(".", ",")} %`;
+    },
+    [lang]
+  );
 
   const fetchTabCounts = useCallback(
     async (
@@ -325,7 +337,10 @@ export default function DashboardPage() {
       );
       setFeedback({
         type: "success",
-        text: `Export CSV téléchargé : ${filename} (${formatCount(totalMatching)} joueurs).`,
+        text: t(
+          `Export CSV téléchargé : ${filename} (${formatCount(totalMatching)} joueurs).`,
+          `CSV exported: ${filename} (${formatCount(totalMatching)} players).`
+        ),
       });
     } catch (err) {
       setFeedback({
@@ -333,7 +348,10 @@ export default function DashboardPage() {
         text:
           err instanceof ApiError
             ? err.message
-            : "Impossible de télécharger le fichier CSV.",
+            : t(
+                "Impossible de télécharger le fichier CSV.",
+                "Unable to download CSV file."
+              ),
       });
     } finally {
       setDownloadingCsv(false);
@@ -387,7 +405,10 @@ export default function DashboardPage() {
       }
       setFeedback({
         type: "success",
-        text: `Analyse recalculée : ${formatCount(trained.scored_players_count)} joueurs évalués.`,
+        text: t(
+          `Analyse recalculée : ${formatCount(trained.scored_players_count)} joueurs évalués.`,
+          `Analysis refreshed: ${formatCount(trained.scored_players_count)} players scored.`
+        ),
       });
     } catch (err) {
       setFeedback({
@@ -395,7 +416,10 @@ export default function DashboardPage() {
         text:
           err instanceof ApiError
             ? err.message
-            : "Impossible de recalculer les risques pour cette plateforme.",
+            : t(
+                "Impossible de recalculer les risques pour cette plateforme.",
+                "Unable to recalculate churn risks for this platform."
+              ),
       });
     } finally {
       setActionBusy(false);
@@ -434,7 +458,10 @@ export default function DashboardPage() {
       }
       setFeedback({
         type: "success",
-        text: `Fichier importé (${formatCount(imported.rows_imported)} lignes) et liste de joueurs mise à jour.`,
+        text: t(
+          `Fichier importé (${formatCount(imported.rows_imported)} lignes) et liste de joueurs mise à jour.`,
+          `File imported (${formatCount(imported.rows_imported)} rows) and player list updated.`
+        ),
       });
     } catch (err) {
       setFeedback({
@@ -442,7 +469,10 @@ export default function DashboardPage() {
         text:
           err instanceof ApiError
             ? err.message
-            : "Erreur lors de l'import du fichier CSV.",
+            : t(
+                "Erreur lors de l'import du fichier CSV.",
+                "Error importing CSV file."
+              ),
       });
     } finally {
       setActionBusy(false);
@@ -486,7 +516,7 @@ export default function DashboardPage() {
   if (!session || !activeTenant || !activeUser) {
     return (
       <main className="flex min-h-screen items-center justify-center bg-[#FCFBFA] text-sm text-[#6B7280]">
-        Chargement de votre espace...
+        {t("Chargement de votre espace...", "Loading your workspace...")}
       </main>
     );
   }
@@ -506,15 +536,17 @@ export default function DashboardPage() {
         onChange={(e) => void handleFileSelected(e)}
       />
 
-      {/* En-tête rationnel : boutons utilitaires discrets + action métier principale rouge */}
+      {/* En-tête */}
       <div className="mb-7 flex flex-col gap-4 lg:flex-row lg:items-center lg:justify-between">
         <div>
           <h1 className="font-serif text-3xl sm:text-[2.2rem] font-semibold tracking-[-0.02em] text-[#121215]">
-            Bonjour, Manager
+            {t("Bonjour, Manager", "Hello, Manager")}
           </h1>
           <p className="mt-1 text-sm text-[#6B7280]">
-            Suivez vos joueurs sur &laquo;{activeTenant.name}&raquo; et repérez
-            ceux qui risquent de partir.
+            {t(
+              `Suivez vos joueurs sur «${activeTenant.name}» et repérez ceux qui risquent de partir.`,
+              `Track players on "${activeTenant.name}" and spot those at risk of churning.`
+            )}
           </p>
         </div>
 
@@ -526,7 +558,7 @@ export default function DashboardPage() {
             className="inline-flex cursor-pointer items-center gap-2 rounded-xl border border-[#D1D5DB] bg-white px-3.5 py-2.5 text-xs sm:text-sm font-medium text-[#121215] shadow-[0_1px_2px_rgba(18,18,21,0.04)] transition-colors hover:border-[#9CA3AF] hover:bg-[#F9FAFB] disabled:opacity-60"
           >
             <Upload className="h-4 w-4 text-[#4B5563]" />
-            <span>Importer joueurs (.csv)</span>
+            <span>{t("Importer joueurs (.csv)", "Import players (.csv)")}</span>
           </button>
 
           <button
@@ -540,7 +572,7 @@ export default function DashboardPage() {
             ) : (
               <RefreshCw className="h-4 w-4 text-[#4B5563]" />
             )}
-            <span>Recalculer les risques</span>
+            <span>{t("Recalculer les risques", "Recalculate risks")}</span>
           </button>
 
           <Link
@@ -552,7 +584,7 @@ export default function DashboardPage() {
             className="inline-flex items-center gap-2 rounded-xl bg-[#B10036] px-4 py-2.5 text-xs sm:text-sm font-semibold text-white shadow-[0_8px_20px_-8px_rgba(177,0,54,0.65)] transition-colors hover:bg-[#8E002B]"
           >
             <Sparkles className="h-4 w-4" />
-            <span>Créer une campagne SMS</span>
+            <span>{t("Créer une campagne SMS", "Create SMS campaign")}</span>
             <ArrowRight className="h-4 w-4" />
           </Link>
         </div>
@@ -580,7 +612,7 @@ export default function DashboardPage() {
             onClick={() => setFeedback(null)}
             className="text-xs font-medium text-[#4B5563] hover:text-[#121215]"
           >
-            Fermer
+            {t("Fermer", "Close")}
           </button>
         </div>
       )}
@@ -601,12 +633,16 @@ export default function DashboardPage() {
             <Users className="h-6 w-6" />
           </div>
           <h2 className="mt-4 font-serif text-xl font-semibold text-[#121215]">
-            Aucun joueur analysé pour {activeTenant.name}
+            {t(
+              `Aucun joueur analysé pour ${activeTenant.name}`,
+              `No players analyzed for ${activeTenant.name}`
+            )}
           </h2>
           <p className="mx-auto mt-2 max-w-md text-sm text-[#6B7280]">
-            Cette plateforme ne contient pas encore de liste de joueurs.
-            Importez un fichier CSV pour repérer automatiquement ceux qui
-            risquent de partir.
+            {t(
+              "Cette plateforme ne contient pas encore de liste de joueurs. Importez un fichier CSV pour repérer automatiquement ceux qui risquent de partir.",
+              "This platform has no player dataset yet. Import a CSV file to automatically identify players at risk of leaving."
+            )}
           </p>
           <div className="mt-6 flex flex-wrap items-center justify-center gap-3">
             <button
@@ -616,23 +652,28 @@ export default function DashboardPage() {
               className="inline-flex cursor-pointer items-center gap-2 rounded-xl bg-[#B10036] px-5 py-3 text-sm font-semibold text-white shadow-[0_8px_20px_-8px_rgba(177,0,54,0.65)] hover:bg-[#8E002B]"
             >
               <Upload className="h-4 w-4" />
-              <span>Importer un fichier joueurs (.csv)</span>
+              <span>
+                {t("Importer un fichier joueurs (.csv)", "Import a player file (.csv)")}
+              </span>
             </button>
           </div>
         </section>
       ) : (
         <>
-          {/* 4 Cartes chiffres clés : 100 % partitionnées sans doublon */}
+          {/* 4 Cartes chiffres clés */}
           <div className="mb-6 grid grid-cols-1 gap-4 sm:grid-cols-2 xl:grid-cols-4">
             <div className="rounded-2xl border border-[#E5E7EB] bg-white p-5 shadow-[0_1px_3px_rgba(18,18,21,0.04)]">
               <p className="text-xs font-medium text-[#6B7280]">
-                Total des joueurs
+                {t("Total des joueurs", "Total players")}
               </p>
               <p className="mt-2 font-serif text-3xl font-semibold tracking-tight text-[#121215] tabular-nums">
                 {formatCount(totalPlayers)}
               </p>
               <p className="mt-2 text-xs text-emerald-700">
-                dont {formatCount(stableCount)} joueurs fidèles stables
+                {t(
+                  `dont ${formatCount(stableCount)} joueurs fidèles stables`,
+                  `including ${formatCount(stableCount)} stable loyal players`
+                )}
               </p>
             </div>
 
@@ -653,14 +694,14 @@ export default function DashboardPage() {
               }`}
             >
               <p className="text-xs font-medium text-[#6B7280]">
-                À surveiller (risque modéré)
+                {t("À surveiller (risque modéré)", "To monitor (moderate risk)")}
               </p>
               <p className="mt-2 font-serif text-3xl font-semibold tracking-tight text-[#121215] tabular-nums">
                 {formatCount(categoryCounts.moderate)}
               </p>
               <p className="mt-2 text-xs font-medium text-amber-700">
-                {formatPct(categoryCounts.moderate, totalPlayers)} · Prévention
-                douce
+                {formatPct(categoryCounts.moderate, totalPlayers)} ·{" "}
+                {t("Prévention douce", "Early retention")}
               </p>
             </button>
 
@@ -681,13 +722,14 @@ export default function DashboardPage() {
               }`}
             >
               <p className="text-xs font-medium text-[#6B7280]">
-                Départs urgents
+                {t("Départs urgents", "Urgent departures")}
               </p>
               <p className="mt-2 font-serif text-3xl font-semibold tracking-tight text-[#B10036] tabular-nums">
                 {formatCount(categoryCounts.urgent)}
               </p>
               <p className="mt-2 text-xs font-medium text-[#B10036]">
-                {formatPct(categoryCounts.urgent, totalPlayers)} · Action rapide
+                {formatPct(categoryCounts.urgent, totalPlayers)} ·{" "}
+                {t("Action rapide", "Priority action")}
               </p>
             </button>
 
@@ -708,40 +750,48 @@ export default function DashboardPage() {
               }`}
             >
               <p className="text-xs font-medium text-[#6B7280]">
-                À ne jamais contacter
+                {t("À ne jamais contacter", "Do not contact")}
               </p>
               <p className="mt-2 font-serif text-3xl font-semibold tracking-tight text-[#374151] tabular-nums">
                 {formatCount(categoryCounts.neverContact)}
               </p>
               <p className="mt-2 text-xs font-medium text-[#6B7280]">
-                {formatPct(categoryCounts.neverContact, totalPlayers)} · Bloqués
-                Jeu Responsable
+                {formatPct(categoryCounts.neverContact, totalPlayers)} ·{" "}
+                {t("Bloqués Jeu Responsable", "Responsible Gaming block")}
               </p>
             </button>
           </div>
 
-          {/* Tableau pleine largeur avec 3 catégories distinctes + filtre profil + recherche ID */}
+          {/* Tableau pleine largeur */}
           <section
-            aria-label="Listes de joueurs par catégorie"
+            aria-label={t("Listes de joueurs par catégorie", "Player lists by category")}
             className="rounded-2xl border border-[#E5E7EB] bg-white p-5 sm:p-6 shadow-[0_1px_3px_rgba(18,18,21,0.04)]"
           >
             <div className="flex flex-col gap-4 border-b border-[#E5E7EB] pb-4">
               <div className="flex flex-col gap-3 lg:flex-row lg:items-center lg:justify-between">
                 <div>
                   <h2 className="font-serif text-xl font-semibold text-[#121215]">
-                    Listes des joueurs
+                    {t("Listes des joueurs", "Player lists")}
                   </h2>
                   <p className="text-xs text-[#6B7280]">
                     {category === "moderate" &&
-                      "Joueurs contactables à risque modéré : montrent des premiers signes de baisse d'activité."}
+                      t(
+                        "Joueurs contactables à risque modéré : montrent des premiers signes de baisse d'activité.",
+                        "Contactable moderate-risk players: showing early signs of reduced activity."
+                      )}
                     {category === "urgent" &&
-                      "Joueurs contactables à risque critique : à recontacter en priorité absolue."}
+                      t(
+                        "Joueurs contactables à risque critique : à recontacter en priorité absolue.",
+                        "Contactable high-risk players: top priority for immediate outreach."
+                      )}
                     {category === "never_contact" &&
-                      "Joueurs protégés (Jeu Responsable) : automatiquement retirés de tous vos SMS et exports Excel."}
+                      t(
+                        "Joueurs protégés (Jeu Responsable) : automatiquement retirés de tous vos SMS et exports Excel.",
+                        "Protected players (Responsible Gaming): automatically excluded from all SMS and Excel exports."
+                      )}
                   </p>
                 </div>
 
-                {/* Recherche compacte par ID + filtre par groupe */}
                 <div className="flex flex-wrap items-center gap-2.5">
                   <form
                     onSubmit={handleSearchSubmit}
@@ -755,15 +805,21 @@ export default function DashboardPage() {
                       type="text"
                       value={searchInput}
                       onChange={(e) => setSearchInput(e.target.value)}
-                      placeholder="Chercher un ID ou motif..."
-                      aria-label="Chercher un ID joueur ou motif"
+                      placeholder={t(
+                        "Chercher un ID ou motif...",
+                        "Search ID or reason..."
+                      )}
+                      aria-label={t(
+                        "Chercher un ID joueur ou motif",
+                        "Search player ID or reason"
+                      )}
                       className="w-52 sm:w-60 rounded-xl border border-[#D1D5DB] bg-[#F9FAFB] py-2 pl-8 pr-8 text-xs text-[#121215] placeholder:text-[#9CA3AF] focus:border-[#B10036] focus:bg-white focus:outline-none"
                     />
                     {searchInput && (
                       <button
                         type="button"
                         onClick={handleClearSearch}
-                        aria-label="Effacer la recherche"
+                        aria-label={t("Effacer la recherche", "Clear search")}
                         className="absolute right-2 rounded p-0.5 text-[#6B7280] hover:text-[#121215]"
                       >
                         <X className="h-3.5 w-3.5" />
@@ -772,7 +828,10 @@ export default function DashboardPage() {
                   </form>
 
                   <select
-                    aria-label="Filtrer par groupe de joueurs"
+                    aria-label={t(
+                      "Filtrer par groupe de joueurs",
+                      "Filter by player profile"
+                    )}
                     value={selectedPersona}
                     onChange={(e) =>
                       void applyListFilter({
@@ -784,10 +843,12 @@ export default function DashboardPage() {
                     }
                     className="rounded-xl border border-[#D1D5DB] bg-white px-3 py-2 text-xs font-medium text-[#121215] focus:border-[#B10036] focus:outline-none"
                   >
-                    <option value="">Tous les profils</option>
+                    <option value="">
+                      {t("Tous les profils", "All profiles")}
+                    </option>
                     {personas.map((p) => (
                       <option key={p.persona} value={p.persona}>
-                        {p.persona}
+                        {translatePersona(p.persona, lang)}
                       </option>
                     ))}
                   </select>
@@ -803,7 +864,7 @@ export default function DashboardPage() {
                     ) : (
                       <Download className="h-3.5 w-3.5" />
                     )}
-                    <span>Télécharger CSV</span>
+                    <span>{t("Télécharger CSV", "Download CSV")}</span>
                   </button>
                 </div>
               </div>
@@ -811,11 +872,15 @@ export default function DashboardPage() {
               {(selectedPersona || activeSearch) && (
                 <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-[#E5E7EB] bg-[#FCFBFA] px-3.5 py-2 text-xs text-[#4B5563]">
                   <span>
-                    Compteurs mis à jour pour :{" "}
+                    {t("Compteurs mis à jour pour :", "Counts updated for:")}{" "}
                     <strong className="text-[#121215]">
                       {[
-                        selectedPersona || "Tous les profils",
-                        activeSearch ? `recherche «${activeSearch}»` : "",
+                        selectedPersona
+                          ? translatePersona(selectedPersona, lang)
+                          : t("Tous les profils", "All profiles"),
+                        activeSearch
+                          ? t(`recherche «${activeSearch}»`, `search "${activeSearch}"`)
+                          : "",
                       ]
                         .filter(Boolean)
                         .join(" · ")}
@@ -834,12 +899,12 @@ export default function DashboardPage() {
                     }}
                     className="font-semibold text-[#B10036] hover:underline"
                   >
-                    Réinitialiser
+                    {t("Réinitialiser", "Reset")}
                   </button>
                 </div>
               )}
 
-              {/* 3 Onglets mutuellement exclusifs (compteurs dynamiques selon profil/recherche) */}
+              {/* 3 Onglets mutuellement exclusifs */}
               <div className="flex flex-wrap gap-2">
                 <button
                   type="button"
@@ -857,7 +922,7 @@ export default function DashboardPage() {
                       : "border border-[#E5E7EB] bg-[#F9FAFB] text-[#374151] hover:bg-[#F3F4F6]"
                   }`}
                 >
-                  <span>À surveiller</span>
+                  <span>{t("À surveiller", "To monitor")}</span>
                   <span
                     className={`rounded-full px-2 py-0.5 text-[11px] tabular-nums ${
                       category === "moderate"
@@ -885,7 +950,7 @@ export default function DashboardPage() {
                       : "border border-[#E5E7EB] bg-[#F9FAFB] text-[#374151] hover:bg-[#F3F4F6]"
                   }`}
                 >
-                  <span>Départs urgents</span>
+                  <span>{t("Départs urgents", "Urgent departures")}</span>
                   <span
                     className={`rounded-full px-2 py-0.5 text-[11px] tabular-nums ${
                       category === "urgent"
@@ -914,7 +979,7 @@ export default function DashboardPage() {
                   }`}
                 >
                   <Ban className="h-3.5 w-3.5" />
-                  <span>À ne jamais contacter</span>
+                  <span>{t("À ne jamais contacter", "Do not contact")}</span>
                   <span
                     className={`rounded-full px-2 py-0.5 text-[11px] tabular-nums ${
                       category === "never_contact"
@@ -937,38 +1002,47 @@ export default function DashboardPage() {
               </div>
             ) : targets.length === 0 ? (
               <p className="mt-6 rounded-xl border border-[#E5E7EB] bg-[#F9FAFB] p-6 text-center text-xs text-[#6B7280]">
-                Aucun joueur trouvé avec ces critères.
+                {t(
+                  "Aucun joueur trouvé avec ces critères.",
+                  "No players found matching these filters."
+                )}
               </p>
             ) : (
               <div className="mt-4 overflow-x-auto">
                 <table className="w-full min-w-[640px] border-collapse text-left text-xs sm:text-[13px]">
                   <thead>
                     <tr className="border-b border-[#E5E7EB] text-[11px] font-semibold uppercase tracking-wide text-[#6B7280]">
-                      <th className="py-2.5 pr-4">Joueur &amp; profil</th>
-                      <th className="py-2.5 px-3">
-                        {category === "never_contact"
-                          ? "Règle d'envoi"
-                          : "Risque de départ"}
+                      <th className="py-2.5 pr-4">
+                        {t("Joueur & profil", "Player & profile")}
                       </th>
                       <th className="py-2.5 px-3">
                         {category === "never_contact"
-                          ? "Niveau interne"
+                          ? t("Règle d'envoi", "Messaging rule")
+                          : t("Risque de départ", "Churn risk")}
+                      </th>
+                      <th className="py-2.5 px-3">
+                        {category === "never_contact"
+                          ? t("Niveau interne", "Internal level")
                           : category === "urgent"
-                            ? "Absence & paiements"
-                            : "Inactivité"}
+                            ? t("Absence & paiements", "Absence & payments")
+                            : t("Inactivité", "Inactivity")}
                       </th>
                       <th className="py-2.5 pl-3">
                         {category === "never_contact"
-                          ? "Signaux observés"
+                          ? t("Signaux observés", "Observed signals")
                           : category === "urgent"
-                            ? "Raisons détaillées"
-                            : "Raison principale"}
+                            ? t("Raisons détaillées", "Detailed reasons")
+                            : t("Raison principale", "Main reason")}
                       </th>
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-[#F3F4F6]">
                     {targets.map((player) => {
                       const isCrit = player.risk_level === "Critique";
+                      const pctFormatted =
+                        lang === "en"
+                          ? `${player.churn_risk_pct.toFixed(1)}%`
+                          : `${player.churn_risk_pct.toFixed(1).replace(".", ",")} %`;
                       return (
                         <tr
                           key={player.player_ref}
@@ -979,7 +1053,7 @@ export default function DashboardPage() {
                               {player.player_ref}
                             </p>
                             <p className="text-[11px] text-[#6B7280]">
-                              {player.persona}
+                              {translatePersona(player.persona, lang)}
                             </p>
                           </td>
 
@@ -987,7 +1061,7 @@ export default function DashboardPage() {
                             {category === "never_contact" ? (
                               <span className="inline-flex items-center gap-1 rounded-full bg-[#121215] px-2.5 py-1 text-[11px] font-semibold text-white">
                                 <Ban className="h-3 w-3 text-[#FB7185]" />
-                                Ne jamais contacter
+                                {t("Ne jamais contacter", "Do not contact")}
                               </span>
                             ) : (
                               <span
@@ -997,11 +1071,8 @@ export default function DashboardPage() {
                                     : "bg-amber-100 text-amber-800"
                                 }`}
                               >
-                                {player.risk_level} ·{" "}
-                                {player.churn_risk_pct
-                                  .toFixed(1)
-                                  .replace(".", ",")}{" "}
-                                %
+                                {translateRiskLevel(player.risk_level, lang)} ·{" "}
+                                {pctFormatted}
                               </span>
                             )}
                           </td>
@@ -1009,21 +1080,19 @@ export default function DashboardPage() {
                           <td className="py-3 px-3 whitespace-nowrap text-xs text-[#374151]">
                             {category === "never_contact" ? (
                               <span className="font-medium tabular-nums">
-                                {player.risk_level} (
-                                {player.churn_risk_pct
-                                  .toFixed(1)
-                                  .replace(".", ",")}{" "}
-                                %)
+                                {translateRiskLevel(player.risk_level, lang)} (
+                                {pctFormatted})
                               </span>
                             ) : (
                               <>
                                 <p className="font-medium tabular-nums">
                                   {Math.round(player.days_since_last_activity)}{" "}
-                                  j sans pari
+                                  {t("j sans pari", "d without bet")}
                                 </p>
                                 {category === "urgent" && (
                                   <p className="text-[11px] text-[#6B7280]">
-                                    {player.payment_failures} échec(s) ·{" "}
+                                    {player.payment_failures}{" "}
+                                    {t("échec(s)", "failure(s)")} ·{" "}
                                     {player.payment_method}
                                   </p>
                                 )}
@@ -1036,22 +1105,27 @@ export default function DashboardPage() {
                               <span>
                                 {(player.top_reasons || [])
                                   .slice(0, 2)
-                                  .join(" · ") || "Drapeau Jeu Responsable"}{" "}
+                                  .map((r) => translateReason(r, lang))
+                                  .join(" · ") ||
+                                  t("Drapeau Jeu Responsable", "Responsible Gaming flag")}{" "}
                                 —{" "}
                                 <strong className="text-[#121215]">
-                                  Bloqué des SMS &amp; Excel
+                                  {t("Bloqué des SMS & Excel", "Blocked from SMS & Excel")}
                                 </strong>
                               </span>
                             ) : category === "urgent" ? (
                               <span>
                                 {(player.top_reasons || [])
                                   .slice(0, 2)
-                                  .join(" · ") || "Baisse d'activité marquée"}
+                                  .map((r) => translateReason(r, lang))
+                                  .join(" · ") ||
+                                  t("Baisse d'activité marquée", "Sharp drop in activity")}
                               </span>
                             ) : (
                               <span>
-                                {player.top_reasons?.[0] ||
-                                  "Baisse d'activité récente"}
+                                {player.top_reasons?.[0]
+                                  ? translateReason(player.top_reasons[0], lang)
+                                  : t("Baisse d'activité récente", "Recent activity drop")}
                               </span>
                             )}
                           </td>
@@ -1066,11 +1140,11 @@ export default function DashboardPage() {
             {totalMatching > 0 && (
               <div className="mt-5 flex flex-wrap items-center justify-between gap-3 border-t border-[#E5E7EB] pt-4 text-xs text-[#6B7280]">
                 <span>
-                  Affichage{" "}
+                  {t("Affichage", "Showing")}{" "}
                   <strong className="text-[#121215]">
                     {formatCount(startIndex)}–{formatCount(endIndex)}
                   </strong>{" "}
-                  sur{" "}
+                  {t("sur", "of")}{" "}
                   <strong className="text-[#121215]">
                     {formatCount(totalMatching)}
                   </strong>
@@ -1090,7 +1164,7 @@ export default function DashboardPage() {
                     className="inline-flex cursor-pointer items-center gap-1 rounded-lg border border-[#D1D5DB] bg-white px-3 py-1.5 font-medium text-[#121215] hover:bg-[#F9FAFB] disabled:cursor-not-allowed disabled:opacity-45"
                   >
                     <ChevronLeft className="h-3.5 w-3.5" />
-                    Précédent
+                    {t("Précédent", "Previous")}
                   </button>
                   <button
                     type="button"
@@ -1105,7 +1179,7 @@ export default function DashboardPage() {
                     }
                     className="inline-flex cursor-pointer items-center gap-1 rounded-lg border border-[#D1D5DB] bg-white px-3 py-1.5 font-medium text-[#121215] hover:bg-[#F9FAFB] disabled:cursor-not-allowed disabled:opacity-45"
                   >
-                    Suivant
+                    {t("Suivant", "Next")}
                     <ChevronRight className="h-3.5 w-3.5" />
                   </button>
                 </div>

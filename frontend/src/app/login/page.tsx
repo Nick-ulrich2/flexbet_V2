@@ -15,12 +15,15 @@ import {
 } from "lucide-react";
 
 import { LoginArtworkPanel } from "@/components/auth/LoginArtworkPanel";
+import { LanguageSwitcher } from "@/components/i18n/LanguageSwitcher";
 import { ApiError, fetchTenants, loginWithBrand } from "@/lib/api";
+import { useLanguage } from "@/lib/i18n";
 import { readSession, saveSession } from "@/lib/session";
 import type { Tenant } from "@/lib/types";
 
 export default function LoginPage() {
   const router = useRouter();
+  const { t } = useLanguage();
 
   const [tenants, setTenants] = useState<Tenant[]>([]);
   const [tenantsLoading, setTenantsLoading] = useState(true);
@@ -63,7 +66,7 @@ export default function LoginPage() {
   const applyLoadedTenants = useCallback((list: Tenant[]) => {
     setTenants(list);
     setSelectedSlug((prev) =>
-      prev && list.some((t) => t.slug === prev) ? prev : ""
+      prev && list.some((item) => item.slug === prev) ? prev : ""
     );
   }, []);
 
@@ -77,12 +80,15 @@ export default function LoginPage() {
       const msg =
         err instanceof ApiError
           ? err.message
-          : "Impossible de charger les plateformes disponibles.";
+          : t(
+              "Impossible de charger les plateformes disponibles.",
+              "Unable to load available platforms."
+            );
       setTenantsError(msg);
     } finally {
       setTenantsLoading(false);
     }
-  }, [applyLoadedTenants]);
+  }, [applyLoadedTenants, t]);
 
   useEffect(() => {
     const existing = readSession();
@@ -136,7 +142,7 @@ export default function LoginPage() {
         return;
       }
       if (tenants.length === 0) return;
-      const currentIdx = tenants.findIndex((t) => t.slug === selectedSlug);
+      const currentIdx = tenants.findIndex((item) => item.slug === selectedSlug);
       const step = event.key === "ArrowDown" ? 1 : -1;
       const nextIdx =
         currentIdx === -1
@@ -157,21 +163,39 @@ export default function LoginPage() {
     setSubmitError(null);
 
     if (tenantsLoading) {
-      setSubmitError("Chargement des plateformes en cours, veuillez patienter.");
+      setSubmitError(
+        t(
+          "Chargement des plateformes en cours, veuillez patienter.",
+          "Loading platforms, please wait."
+        )
+      );
       return;
     }
     if (tenants.length === 0) {
       setSubmitError(
-        "Aucune plateforme chargée. Vérifiez que le serveur API est démarré puis cliquez sur Réessayer."
+        t(
+          "Aucune plateforme chargée. Vérifiez que le serveur API est démarré puis cliquez sur Réessayer.",
+          "No platforms loaded. Verify that the API server is running and click Retry."
+        )
       );
       return;
     }
     if (!selectedSlug) {
-      setSubmitError("Veuillez d'abord choisir votre plateforme dans la liste.");
+      setSubmitError(
+        t(
+          "Veuillez d'abord choisir votre plateforme dans la liste.",
+          "Please select your platform from the list first."
+        )
+      );
       return;
     }
     if (!email.trim() || !password) {
-      setSubmitError("Veuillez saisir votre e-mail et votre mot de passe.");
+      setSubmitError(
+        t(
+          "Veuillez saisir votre e-mail et votre mot de passe.",
+          "Please enter your email and password."
+        )
+      );
       return;
     }
 
@@ -212,7 +236,10 @@ export default function LoginPage() {
       const msg =
         err instanceof ApiError
           ? err.message
-          : "Échec de connexion. Vérifiez vos identifiants.";
+          : t(
+              "Échec de connexion. Vérifiez vos identifiants.",
+              "Sign-in failed. Please check your credentials."
+            );
       setSubmitError(msg);
     } finally {
       setSubmitting(false);
@@ -225,14 +252,18 @@ export default function LoginPage() {
         {/* Moitié gauche : Panneau visuel éditorial FlexBet (masqué sur mobile) */}
         <LoginArtworkPanel />
 
-        {/* Moitié droite : Formulaire centré verticalement */}
+        {/* Moitié droite : Sélecteur Langue + Formulaire centré verticalement */}
         <section
-          aria-label="Connexion à l'espace marque"
+          aria-label={t("Connexion à l'espace marque", "Sign in to brand workspace")}
           className="flex flex-col items-center justify-between px-4 py-6 sm:px-10 sm:py-8"
         >
-          <div className="flex flex-1 w-full max-w-[400px] flex-col items-center justify-center">
+          <div className="flex w-full justify-end">
+            <LanguageSwitcher compact />
+          </div>
+
+          <div className="flex flex-1 w-full max-w-[400px] flex-col items-center justify-center py-4">
             {/* Logo maison mère FlexBet */}
-            <div className="mb-30 flex items-center justify-center">
+            <div className="mb-20 flex items-center justify-center">
               <Image
                 src="/brands/flexbet.png"
                 alt="FlexBet Betting Solutions"
@@ -243,13 +274,16 @@ export default function LoginPage() {
               />
             </div>
 
-            {/* Titre et sous-titre resserrés */}
-            <div className="mb-12 w-full text-center">
+            {/* Titre et sous-titre */}
+            <div className="mb-8 w-full text-center">
               <h1 className="font-serif text-[2.2rem] sm:text-[2.45rem] font-semibold leading-tight tracking-[-0.02em] text-[#121215]">
-                Connexion
+                {t("Connexion", "Sign in")}
               </h1>
               <p className="mt-1 text-xs sm:text-[13px] text-[#6B7280]">
-                Choisissez votre plateforme puis entrez vos identifiants.
+                {t(
+                  "Choisissez votre plateforme puis entrez vos identifiants.",
+                  "Select your platform then enter your credentials."
+                )}
               </p>
             </div>
 
@@ -268,19 +302,19 @@ export default function LoginPage() {
                   className="inline-flex shrink-0 items-center gap-1 rounded-lg border border-[#D1D5DB] bg-white px-2.5 py-1 font-medium text-[#121215] hover:bg-[#F9FAFB]"
                 >
                   <RefreshCw className="h-3 w-3" />
-                  Réessayer
+                  {t("Réessayer", "Retry")}
                 </button>
               </div>
             )}
 
             <form onSubmit={handleSubmit} className="w-full space-y-4" noValidate>
-              {/* 1. Sélecteur de Plateforme custom EN PREMIER (zéro double flèche) */}
+              {/* 1. Sélecteur de Plateforme custom EN PREMIER */}
               <div ref={dropdownRef} className="relative">
                 <label
                   htmlFor="platform-select"
                   className="mb-1.5 block text-xs font-semibold text-[#1F2937]"
                 >
-                  Plateforme
+                  {t("Plateforme", "Platform")}
                 </label>
 
                 <input type="hidden" name="tenant_slug" value={selectedSlug} />
@@ -320,10 +354,10 @@ export default function LoginPage() {
                   ) : (
                     <span className="truncate font-normal text-[#6B7280]">
                       {tenantsLoading
-                        ? "Chargement des plateformes..."
+                        ? t("Chargement des plateformes...", "Loading platforms...")
                         : tenants.length === 0
-                          ? "Aucune plateforme chargée..."
-                          : "Choisissez votre plateforme..."}
+                          ? t("Aucune plateforme chargée...", "No platform loaded...")
+                          : t("Choisissez votre plateforme...", "Select your platform...")}
                     </span>
                   )}
 
@@ -339,7 +373,7 @@ export default function LoginPage() {
                   <ul
                     id="platform-listbox"
                     role="listbox"
-                    aria-label="Liste des plateformes"
+                    aria-label={t("Liste des plateformes", "Platforms list")}
                     className="absolute left-0 right-0 z-30 mt-1.5 max-h-60 overflow-auto rounded-xl border border-[#E5E7EB] bg-white py-1.5 shadow-[0_14px_34px_-12px_rgba(18,18,21,0.22)]"
                   >
                     {tenants.length === 0 ? (
@@ -349,8 +383,8 @@ export default function LoginPage() {
                       >
                         <span>
                           {tenantsLoading
-                            ? "Chargement des plateformes..."
-                            : "Aucune plateforme disponible"}
+                            ? t("Chargement des plateformes...", "Loading platforms...")
+                            : t("Aucune plateforme disponible", "No platforms available")}
                         </span>
                         {!tenantsLoading && (
                           <button
@@ -359,7 +393,7 @@ export default function LoginPage() {
                             className="inline-flex cursor-pointer items-center gap-1 rounded-md border border-[#D1D5DB] bg-white px-2 py-1 text-[11px] font-medium text-[#121215] hover:bg-[#F9FAFB]"
                           >
                             <RefreshCw className="h-3 w-3" />
-                            Recharger la liste
+                            {t("Recharger la liste", "Reload list")}
                           </button>
                         )}
                       </li>
@@ -411,7 +445,7 @@ export default function LoginPage() {
                   htmlFor="login-email"
                   className="mb-1.5 block text-xs font-semibold text-[#1F2937]"
                 >
-                  Adresse e-mail
+                  {t("Adresse e-mail", "Email address")}
                 </label>
                 <input
                   id="login-email"
@@ -421,7 +455,7 @@ export default function LoginPage() {
                   required
                   value={email}
                   onChange={(e) => setEmail(e.target.value)}
-                  placeholder="prenom.nom@flexbet.com"
+                  placeholder={t("prenom.nom@flexbet.com", "firstname.lastname@flexbet.com")}
                   disabled={submitting}
                   className="w-full rounded-xl border border-[#D1D5DB] bg-white px-4 py-3 text-sm text-[#121215] shadow-[0_1px_2px_rgba(18,18,21,0.04)] placeholder:text-[#9CA3AF] transition-colors hover:border-[#9CA3AF] focus:border-[#B10036] focus:outline-none focus:ring-3 focus:ring-[#B10036]/12 disabled:opacity-60"
                 />
@@ -433,7 +467,7 @@ export default function LoginPage() {
                   htmlFor="login-password"
                   className="mb-1.5 block text-xs font-semibold text-[#1F2937]"
                 >
-                  Mot de passe
+                  {t("Mot de passe", "Password")}
                 </label>
 
                 <div className="relative">
@@ -445,7 +479,7 @@ export default function LoginPage() {
                     required
                     value={password}
                     onChange={(e) => setPassword(e.target.value)}
-                    placeholder="Entrez votre mot de passe"
+                    placeholder={t("Entrez votre mot de passe", "Enter your password")}
                     disabled={submitting}
                     className="w-full rounded-xl border border-[#D1D5DB] bg-white py-3 pl-4 pr-11 text-sm text-[#121215] shadow-[0_1px_2px_rgba(18,18,21,0.04)] placeholder:text-[#9CA3AF] transition-colors hover:border-[#9CA3AF] focus:border-[#B10036] focus:outline-none focus:ring-3 focus:ring-[#B10036]/12 disabled:opacity-60"
                   />
@@ -454,8 +488,8 @@ export default function LoginPage() {
                     onClick={() => setShowPassword((prev) => !prev)}
                     aria-label={
                       showPassword
-                        ? "Masquer le mot de passe"
-                        : "Afficher le mot de passe"
+                        ? t("Masquer le mot de passe", "Hide password")
+                        : t("Afficher le mot de passe", "Show password")
                     }
                     className="absolute right-3 top-1/2 -translate-y-1/2 rounded-lg p-1.5 text-[#4B5563] hover:bg-[#F3F4F6] hover:text-[#121215]"
                   >
@@ -476,7 +510,7 @@ export default function LoginPage() {
                       disabled={submitting}
                       className="h-4 w-4 cursor-pointer rounded border-[#D1D5DB] accent-[#B10036]"
                     />
-                    <span>Se souvenir de moi</span>
+                    <span>{t("Se souvenir de moi", "Remember me")}</span>
                   </label>
 
                   <button
@@ -484,7 +518,7 @@ export default function LoginPage() {
                     onClick={() => setShowForgotHelp((prev) => !prev)}
                     className="cursor-pointer text-xs font-medium text-[#B10036] hover:underline focus:outline-none"
                   >
-                    Mot de passe oublié ?
+                    {t("Mot de passe oublié ?", "Forgot password?")}
                   </button>
                 </div>
 
@@ -496,12 +530,10 @@ export default function LoginPage() {
                     <div className="flex items-start gap-2">
                       <HelpCircle className="mt-0.5 h-3.5 w-3.5 shrink-0 text-[#B10036]" />
                       <span>
-                        Pour réinitialiser votre accès, contactez votre
-                        administrateur FlexBet ou écrivez à{" "}
-                        <span className="font-medium text-[#121215]">
-                          support@flexbet.com
-                        </span>{" "}
-                        en précisant votre plateforme.
+                        {t(
+                          "Pour réinitialiser votre accès, contactez votre administrateur FlexBet ou écrivez à support@flexbet.com en précisant votre plateforme.",
+                          "To reset your access, contact your FlexBet administrator or email support@flexbet.com with your platform name."
+                        )}
                       </span>
                     </div>
                     <button
@@ -509,7 +541,7 @@ export default function LoginPage() {
                       onClick={() => setShowForgotHelp(false)}
                       className="shrink-0 text-[11px] font-medium text-[#6B7280] hover:text-[#121215]"
                     >
-                      Fermer
+                      {t("Fermer", "Close")}
                     </button>
                   </div>
                 )}
@@ -535,7 +567,9 @@ export default function LoginPage() {
                 >
                   {submitting && <Loader2 className="h-4 w-4 animate-spin" />}
                   <span>
-                    {submitting ? "Connexion en cours..." : "Se connecter"}
+                    {submitting
+                      ? t("Connexion en cours...", "Signing in...")
+                      : t("Se connecter", "Sign in")}
                   </span>
                 </button>
               </div>
@@ -544,7 +578,10 @@ export default function LoginPage() {
 
           {/* Pied de page sans orphelin sur desktop ni mobile */}
           <p className="mt-6 text-center text-[10px] sm:text-[11px] text-[#6B7280] whitespace-nowrap">
-            Accès réservé Marketing &amp; Direction · Isolation multi-marques active
+            {t(
+              "Accès réservé Marketing & Direction · Isolation multi-marques active",
+              "Marketing & Leadership access only · Multi-brand isolation active"
+            )}
           </p>
         </section>
       </div>
