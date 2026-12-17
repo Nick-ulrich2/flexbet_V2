@@ -17,6 +17,7 @@ from app.ai.schemas import (
     SmsCampaignDraft,
 )
 from app.collector.base import BasePlatformScraper, MatchRecord, ScrapeBatch
+from app.core.config import Settings
 from app.db.database import init_database
 from app.main import create_app
 from app.services.auth_service import seed_default_users
@@ -110,6 +111,7 @@ class Day5AIStrategistExportsAndEmailTest(unittest.TestCase):
         init_database(f"sqlite:///{self.db_path}")
         seed_default_users(self.db_path)
 
+        self.test_settings = Settings(smtp_host="", smtp_user="", smtp_password="", smtp_from="")
         self.app = create_app(
             database_url=f"sqlite:///{self.db_path}",
             scraper_override=_FakeLegalScraper("plateforme-bet-1"),
@@ -118,6 +120,7 @@ class Day5AIStrategistExportsAndEmailTest(unittest.TestCase):
             strategy_generator_override=_hallucinating_strategy_generator,
             exports_dir_override=self.exports_dir,
             enable_scheduler=False,
+            settings_override=self.test_settings,
         )
         self.client = TestClient(self.app)
 
@@ -198,7 +201,11 @@ class Day5AIStrategistExportsAndEmailTest(unittest.TestCase):
         self.assertEqual(r_dup.status_code, 409)
 
         # Le scheduler automatique trouve et exécute les 2 planifications échues
-        due_runs = run_due_email_schedules(self.db_path, exports_root=self.exports_dir)
+        due_runs = run_due_email_schedules(
+            self.db_path,
+            settings=self.test_settings,
+            exports_root=self.exports_dir,
+        )
         self.assertEqual(len(due_runs), 2)
 
         by_email = {d["recipient_email"]: d for d in due_runs}
@@ -207,7 +214,14 @@ class Day5AIStrategistExportsAndEmailTest(unittest.TestCase):
         self.assertTrue(by_email["crm2@bet-platform-1.local"]["attachments"][0].endswith(".xlsx"))
 
         # Un second passage immédiat n'envoie rien (car last_sent_at_utc vient d'être mis à jour)
-        self.assertEqual(run_due_email_schedules(self.db_path, exports_root=self.exports_dir), [])
+        self.assertEqual(
+            run_due_email_schedules(
+                self.db_path,
+                settings=self.test_settings,
+                exports_root=self.exports_dir,
+            ),
+            [],
+        )
 
         # send-now manuel touche bien les 2 destinataires actifs (plus de LIMIT 1) et aligne mode/status/eml_filename
         res_send = self.client.post(

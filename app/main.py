@@ -22,7 +22,7 @@ from app.ai.schemas import (
     EmailScheduleCreate,
     EmailSendNowRequest,
 )
-from app.core.config import get_settings, normalize_database_url
+from app.core.config import Settings, get_settings, normalize_database_url
 from app.core.security import hash_password
 from app.db.database import get_connection, init_database
 from app.schemas.auth import LoginRequest
@@ -81,9 +81,10 @@ def create_app(
     strategy_generator_override=None,
     exports_dir_override: Path | None = None,
     enable_scheduler: bool = True,
+    settings_override: Settings | None = None,
 ) -> FastAPI:
     """Construit l'application FastAPI avec cycle de vie SQLAlchemy, reprise sur crash & scheduler."""
-    settings = get_settings()
+    settings = settings_override or get_settings()
     settings.validate_production_security()
     active_db_url = normalize_database_url(database_url or settings.database_url)
     max_csv_upload_bytes = 10 * 1024 * 1024

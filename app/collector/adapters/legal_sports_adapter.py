@@ -545,7 +545,7 @@ class LegalSportsFeedAdapter(BasePlatformScraper):
 
             # Plafonné à 8 ligues max par clic pour protéger le quota mensuel gratuit
             for sk in candidate_keys[:8]:
-                for s_rec in self.fetch_sport_scores(sk, errors):
+                for s_rec in self.fetch_sport_scores(sk, errors, days_from=2):
                     if s_rec.external_match_id in by_id:
                         by_id[s_rec.external_match_id] = self._merge_score_into_record(
                             by_id[s_rec.external_match_id],
@@ -576,9 +576,8 @@ class LegalSportsFeedAdapter(BasePlatformScraper):
         for m in self._fetch_sport_odds(clean_key, errors):
             by_id[m.external_match_id] = m
 
-        has_live = any(m.match_status == "live" for m in by_id.values())
-        if include_scores and clean_key != "upcoming" and has_live:
-            for s_rec in self.fetch_sport_scores(clean_key, errors):
+        if include_scores and clean_key != "upcoming":
+            for s_rec in self.fetch_sport_scores(clean_key, errors, days_from=2):
                 if s_rec.external_match_id in by_id:
                     by_id[s_rec.external_match_id] = self._merge_score_into_record(
                         by_id[s_rec.external_match_id],

@@ -303,9 +303,9 @@ def get_tenant_active_sports_catalog(
 
 
 def _find_live_sport_keys_for_tenant(db_target: str | Path, tenant_id: str) -> list[str]:
-    """Identifie en base les sport_key des matchs actuellement en cours ou imminents."""
+    """Identifie en base les sport_key des matchs en cours, imminents ou terminés récemment."""
     now_utc = datetime.now(timezone.utc)
-    window_start = now_utc - timedelta(hours=4)
+    window_start = now_utc - timedelta(hours=48)
     window_end = now_utc + timedelta(minutes=15)
     found: list[str] = []
     seen: set[str] = set()

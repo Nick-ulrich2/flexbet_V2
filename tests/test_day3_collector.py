@@ -328,9 +328,11 @@ class TestDay3Collector(unittest.TestCase):
 
     def test_live_scores_merge_and_elapsed_time(self) -> None:
         live_kickoff = (datetime.now(timezone.utc) - timedelta(minutes=34)).isoformat()
+        seen_score_params: list[dict] = []
 
         def _score_merge_fetcher(url: str, params: dict):
             if url.endswith("/scores"):
+                seen_score_params.append(dict(params))
                 return _fake_legal_sports_fetcher(url, params)
             if "soccer_epl" in url:
                 return [
@@ -456,6 +458,7 @@ class TestDay3Collector(unittest.TestCase):
             self.assertIsNone(fin["elapsed_minutes_est"])
             self.assertEqual(fin["live_score"]["away"], "2")
             self.assertTrue(fin["live_score"]["completed"])
+            self.assertTrue(any(p.get("daysFrom") == 2 for p in seen_score_params))
 
 
 if __name__ == "__main__":
