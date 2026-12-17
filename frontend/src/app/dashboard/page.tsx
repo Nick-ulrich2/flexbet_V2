@@ -39,7 +39,7 @@ import {
 import { clearSession, readSession, type StoredSession } from "@/lib/session";
 import type { ChurnSummary, ChurnTarget, WorkspaceContext } from "@/lib/types";
 
-type ListCategory = "moderate" | "urgent" | "never_contact";
+type ListCategory = "regular" | "moderate" | "urgent" | "never_contact";
 
 const PAGE_SIZE = 15;
 
@@ -61,11 +61,13 @@ export default function DashboardPage() {
   const [targets, setTargets] = useState<ChurnTarget[]>([]);
   const [totalMatching, setTotalMatching] = useState<number>(0);
   const [categoryCounts, setCategoryCounts] = useState({
+    regular: 0,
     moderate: 0,
     urgent: 0,
     neverContact: 0,
   });
   const [tabCounts, setTabCounts] = useState({
+    regular: 0,
     moderate: 0,
     urgent: 0,
     neverContact: 0,
@@ -100,7 +102,14 @@ export default function DashboardPage() {
       token: string,
       opts: { persona?: string; search?: string } = {}
     ) => {
-      const [modRes, urgentRes, neverRes] = await Promise.all([
+      const [regRes, modRes, urgentRes, neverRes] = await Promise.all([
+        fetchChurnTargets(slug, token, {
+          excludeRg: true,
+          riskLevel: "Faible",
+          persona: opts.persona || undefined,
+          search: opts.search || undefined,
+          limit: 1,
+        }),
         fetchChurnTargets(slug, token, {
           excludeRg: true,
           riskLevel: "Modéré",
@@ -124,6 +133,7 @@ export default function DashboardPage() {
         }),
       ]);
       const counts = {
+        regular: regRes.total_matching,
         moderate: modRes.total_matching,
         urgent: urgentRes.total_matching,
         neverContact: neverRes.total_matching,
@@ -168,15 +178,25 @@ export default function DashboardPage() {
                 limit: PAGE_SIZE,
                 offset: opts.offset,
               }
-            : {
-                excludeRg: true,
-                onlyRg: false,
-                riskLevel: "Modéré",
-                persona: opts.persona || undefined,
-                search: opts.search || undefined,
-                limit: PAGE_SIZE,
-                offset: opts.offset,
-              };
+            : opts.cat === "regular"
+              ? {
+                  excludeRg: true,
+                  onlyRg: false,
+                  riskLevel: "Faible",
+                  persona: opts.persona || undefined,
+                  search: opts.search || undefined,
+                  limit: PAGE_SIZE,
+                  offset: opts.offset,
+                }
+              : {
+                  excludeRg: true,
+                  onlyRg: false,
+                  riskLevel: "Modéré",
+                  persona: opts.persona || undefined,
+                  search: opts.search || undefined,
+                  limit: PAGE_SIZE,
+                  offset: opts.offset,
+                };
 
       const res = await fetchChurnTargets(slug, token, params);
       setTargets(res.targets);
@@ -323,13 +343,21 @@ export default function DashboardPage() {
                 persona: selectedPersona || undefined,
                 search: activeSearch || undefined,
               }
-            : {
-                excludeRg: true,
-                onlyRg: false,
-                riskLevel: "Modéré",
-                persona: selectedPersona || undefined,
-                search: activeSearch || undefined,
-              };
+            : category === "regular"
+              ? {
+                  excludeRg: true,
+                  onlyRg: false,
+                  riskLevel: "Faible",
+                  persona: selectedPersona || undefined,
+                  search: activeSearch || undefined,
+                }
+              : {
+                  excludeRg: true,
+                  onlyRg: false,
+                  riskLevel: "Modéré",
+                  persona: selectedPersona || undefined,
+                  search: activeSearch || undefined,
+                };
       const filename = await downloadTargetsCsv(
         session.tenant.slug,
         session.token,
@@ -662,7 +690,22 @@ export default function DashboardPage() {
         <>
           {/* 4 Cartes chiffres clés */}
           <div className="mb-6 grid grid-cols-1 gap-4 sm:grid-cols-2 xl:grid-cols-4">
-            <div className="rounded-2xl border border-[#E5E7EB] bg-white p-5 shadow-[0_1px_3px_rgba(18,18,21,0.04)]">
+            <button
+              type="button"
+              onClick={() =>
+                void applyListFilter({
+                  cat: "regular",
+                  persona: selectedPersona,
+                  search: activeSearch,
+                  offset: 0,
+                })
+              }
+              className={`cursor-pointer rounded-2xl border bg-white p-5 text-left shadow-[0_1px_3px_rgba(18,18,21,0.04)] transition-colors ${
+                category === "regular"
+                  ? "border-emerald-600 ring-1 ring-emerald-600/15"
+                  : "border-[#E5E7EB] hover:border-[#D1D5DB]"
+              }`}
+            >
               <p className="text-xs font-medium text-[#6B7280]">
                 {t("Total des joueurs", "Total players")}
               </p>
@@ -671,11 +714,11 @@ export default function DashboardPage() {
               </p>
               <p className="mt-2 text-xs text-emerald-700">
                 {t(
-                  `dont ${formatCount(stableCount)} joueurs fidèles stables`,
-                  `including ${formatCount(stableCount)} stable loyal players`
+                  `dont ${formatCount(categoryCounts.regular || stableCount)} joueurs réguliers stables`,
+                  `including ${formatCount(categoryCounts.regular || stableCount)} stable regular players`
                 )}
               </p>
-            </div>
+            </button>
 
             <button
               type="button"
@@ -774,6 +817,11 @@ export default function DashboardPage() {
                     {t("Listes des joueurs", "Player lists")}
                   </h2>
                   <p className="text-xs text-[#6B7280]">
+                    {category === "regular" &&
+                      t(
+                        "Joueurs réguliers et stables (risque faible) : base fidèle à valoriser sans sur-sollicitation.",
+                        "Regular and stable players (low risk): loyal base to appreciate without over-messaging."
+                      )}
                     {category === "moderate" &&
                       t(
                         "Joueurs contactables à risque modéré : montrent des premiers signes de baisse d'activité.",
@@ -904,8 +952,36 @@ export default function DashboardPage() {
                 </div>
               )}
 
-              {/* 3 Onglets mutuellement exclusifs */}
+              {/* 4 Onglets mutuellement exclusifs */}
               <div className="flex flex-wrap gap-2">
+                <button
+                  type="button"
+                  onClick={() =>
+                    void applyListFilter({
+                      cat: "regular",
+                      persona: selectedPersona,
+                      search: activeSearch,
+                      offset: 0,
+                    })
+                  }
+                  className={`inline-flex cursor-pointer items-center gap-2 rounded-xl px-3.5 py-2 text-xs font-semibold transition-colors ${
+                    category === "regular"
+                      ? "bg-emerald-700 text-white"
+                      : "border border-[#E5E7EB] bg-[#F9FAFB] text-[#374151] hover:bg-[#F3F4F6]"
+                  }`}
+                >
+                  <span>{t("Joueurs réguliers", "Regular players")}</span>
+                  <span
+                    className={`rounded-full px-2 py-0.5 text-[11px] tabular-nums ${
+                      category === "regular"
+                        ? "bg-white/20 text-white"
+                        : "bg-white text-emerald-700"
+                    }`}
+                  >
+                    {formatCount(tabCounts.regular)}
+                  </span>
+                </button>
+
                 <button
                   type="button"
                   onClick={() =>
@@ -1025,14 +1101,18 @@ export default function DashboardPage() {
                           ? t("Niveau interne", "Internal level")
                           : category === "urgent"
                             ? t("Absence & paiements", "Absence & payments")
-                            : t("Inactivité", "Inactivity")}
+                            : category === "regular"
+                              ? t("Activité & mise moy.", "Activity & avg bet")
+                              : t("Inactivité", "Inactivity")}
                       </th>
                       <th className="py-2.5 pl-3">
                         {category === "never_contact"
                           ? t("Signaux observés", "Observed signals")
                           : category === "urgent"
                             ? t("Raisons détaillées", "Detailed reasons")
-                            : t("Raison principale", "Main reason")}
+                            : category === "regular"
+                              ? t("Profil de stabilité", "Stability signal")
+                              : t("Raison principale", "Main reason")}
                       </th>
                     </tr>
                   </thead>
@@ -1068,7 +1148,9 @@ export default function DashboardPage() {
                                 className={`inline-flex items-center gap-1.5 rounded-full px-2.5 py-1 text-[11px] font-semibold tabular-nums ${
                                   isCrit
                                     ? "bg-[#B10036]/10 text-[#B10036]"
-                                    : "bg-amber-100 text-amber-800"
+                                    : player.risk_level === "Faible"
+                                      ? "bg-emerald-50 text-emerald-700"
+                                      : "bg-amber-100 text-amber-800"
                                 }`}
                               >
                                 {translateRiskLevel(player.risk_level, lang)} ·{" "}
@@ -1096,6 +1178,12 @@ export default function DashboardPage() {
                                     {player.payment_method}
                                   </p>
                                 )}
+                                {category === "regular" && (
+                                  <p className="text-[11px] text-[#6B7280] tabular-nums">
+                                    ${player.avg_bet_usd.toFixed(0)}{" "}
+                                    {t("mise moy.", "avg bet")}
+                                  </p>
+                                )}
                               </>
                             )}
                           </td>
@@ -1120,6 +1208,15 @@ export default function DashboardPage() {
                                   .map((r) => translateReason(r, lang))
                                   .join(" · ") ||
                                   t("Baisse d'activité marquée", "Sharp drop in activity")}
+                              </span>
+                            ) : category === "regular" ? (
+                              <span>
+                                {player.top_reasons?.[0]
+                                  ? translateReason(player.top_reasons[0], lang)
+                                  : t(
+                                      "Activité régulière et stable",
+                                      "Steady, regular activity"
+                                    )}
                               </span>
                             ) : (
                               <span>
