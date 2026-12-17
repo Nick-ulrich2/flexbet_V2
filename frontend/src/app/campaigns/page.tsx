@@ -635,7 +635,7 @@ export default function CampaignsPage() {
                             );
                             if (found) selectCampaign(found);
                           }}
-                          className="rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-xs font-semibold text-slate-800 max-w-md truncate focus:outline-none focus:ring-2 focus:ring-slate-900"
+                          className="w-full sm:w-[460px] lg:w-[580px] max-w-full rounded-lg border border-slate-300 bg-white px-3.5 py-2 text-xs sm:text-sm font-semibold text-slate-800 truncate focus:outline-none focus:ring-2 focus:ring-slate-900"
                         >
                           {campaigns.map((c) => (
                             <option key={c.campaign_id} value={c.campaign_id}>
