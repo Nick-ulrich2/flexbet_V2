@@ -13,6 +13,7 @@ from typing import Any, Literal
 from fastapi import FastAPI, Header, Query, Request
 from fastapi.concurrency import run_in_threadpool
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.middleware.gzip import GZipMiddleware
 from fastapi.responses import FileResponse, JSONResponse, Response
 from sqlalchemy.exc import IntegrityError
 
@@ -128,6 +129,7 @@ def create_app(
         allow_methods=["*"],
         allow_headers=["*"],
     )
+    fastapi_app.add_middleware(GZipMiddleware, minimum_size=1024)
 
     @fastapi_app.exception_handler(AuthError)
     async def _auth_error_handler(_request: Request, exc: AuthError) -> JSONResponse:

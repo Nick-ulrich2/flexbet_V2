@@ -31,6 +31,7 @@ import {
 } from "@/lib/api";
 import { useLanguage } from "@/lib/i18n";
 import { readSession, saveSession, type StoredSession } from "@/lib/session";
+import { getCache, invalidateCache, setCache } from "@/lib/swrCache";
 import type { Tenant } from "@/lib/types";
 
 type StepStatus = "pending" | "running" | "done" | "error";
@@ -106,24 +107,34 @@ export default function PlatformsPage() {
 
     async function loadPlatforms() {
       if (!stored) return;
+      await Promise.resolve();
+      const cached = getCache<Tenant[]>("tenants:list");
+      if (cached && !cancelled) {
+        setSession(stored);
+        setTenants(cached);
+        setLoading(false);
+      }
       try {
         const list = await fetchTenants();
+        setCache("tenants:list", list);
         if (cancelled) return;
         setSession(stored);
         setTenants(list);
       } catch (err) {
         if (cancelled) return;
         setSession(stored);
-        setFeedback({
-          type: "error",
-          text:
-            err instanceof Error
-              ? err.message
-              : t(
-                  "Impossible de charger la liste des plateformes.",
-                  "Unable to load platforms list."
-                ),
-        });
+        if (!cached) {
+          setFeedback({
+            type: "error",
+            text:
+              err instanceof Error
+                ? err.message
+                : t(
+                    "Impossible de charger la liste des plateformes.",
+                    "Unable to load platforms list."
+                  ),
+          });
+        }
       } finally {
         if (!cancelled) setLoading(false);
       }
@@ -354,7 +365,9 @@ export default function PlatformsPage() {
         }
       }
 
+      invalidateCache("tenants:list");
       const updatedTenants = await fetchTenants();
+      setCache("tenants:list", updatedTenants);
       setTenants(updatedTenants);
       setCreatedTenant(created);
       setElapsedSec(Number(((Date.now() - startedAt) / 1000).toFixed(1)));

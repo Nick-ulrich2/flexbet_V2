@@ -246,8 +246,18 @@ def seed_default_tenants(db_target: str | Path) -> int:
 
 
 def init_database(database_url: str | Path) -> str:
-    """Initialise les migrations et le seed multi-marques et retourne l'URL normalisée."""
+    """Initialise les migrations, index de performance et le seed multi-marques."""
     normalized_url = normalize_database_url(database_url)
     apply_migrations(normalized_url)
     seed_default_tenants(normalized_url)
+    with get_connection(normalized_url) as conn:
+        conn.execute(
+            "CREATE INDEX IF NOT EXISTS idx_odds_snapshots_match_time "
+            "ON odds_snapshots (match_id, captured_at_utc DESC)"
+        )
+        conn.execute(
+            "CREATE INDEX IF NOT EXISTS idx_player_churn_tenant_rg_risk "
+            "ON player_churn_scores (tenant_id, responsible_gambling_flag, risk_level, churn_risk_pct DESC)"
+        )
+        conn.commit()
     return normalized_url

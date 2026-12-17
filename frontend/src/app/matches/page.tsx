@@ -25,7 +25,14 @@ import {
 } from "@/lib/api";
 import { translateSportGroup, useLanguage } from "@/lib/i18n";
 import { clearSession, readSession, type StoredSession } from "@/lib/session";
+import { getCache, invalidateCache, setCache } from "@/lib/swrCache";
 import type { ActiveSportItem, MarketMatch, OddsApiQuota } from "@/lib/types";
+
+interface MatchesCachePayload {
+  matches: MarketMatch[];
+  sportsCatalog: ActiveSportItem[];
+  quota: OddsApiQuota | null;
+}
 
 type StatusFilter = "all" | "live" | "upcoming" | "finished";
 
@@ -116,20 +123,36 @@ export default function MatchesPage() {
   );
 
   const reloadAllData = useCallback(async (activeSession: StoredSession) => {
-    const [marketRes, catalogRes] = await Promise.all([
-      fetchMarketSnapshot(activeSession.tenant.slug, activeSession.token, 1500),
-      fetchActiveSportsCatalog(activeSession.tenant.slug, activeSession.token).catch(
-        () => null
-      ),
-    ]);
+    const cacheKey = `matches:${activeSession.tenant.slug}`;
+    const marketRes = await fetchMarketSnapshot(
+      activeSession.tenant.slug,
+      activeSession.token,
+      1500
+    );
+    const nextMatches = marketRes.matches ?? [];
     setSession(activeSession);
-    setMatches(marketRes.matches ?? []);
-    if (catalogRes) {
-      setSportsCatalog(catalogRes.sports ?? []);
-      if (catalogRes.quota) {
-        setQuota(catalogRes.quota);
-      }
-    }
+    setMatches(nextMatches);
+    const existing = getCache<MatchesCachePayload>(cacheKey);
+    setCache<MatchesCachePayload>(cacheKey, {
+      matches: nextMatches,
+      sportsCatalog: existing?.sportsCatalog ?? [],
+      quota: existing?.quota ?? null,
+    });
+
+    void fetchActiveSportsCatalog(activeSession.tenant.slug, activeSession.token)
+      .then((catalogRes) => {
+        if (!catalogRes) return;
+        const nextSports = catalogRes.sports ?? [];
+        const nextQuota = catalogRes.quota ?? null;
+        setSportsCatalog(nextSports);
+        if (nextQuota) setQuota(nextQuota);
+        setCache<MatchesCachePayload>(cacheKey, {
+          matches: nextMatches,
+          sportsCatalog: nextSports,
+          quota: nextQuota,
+        });
+      })
+      .catch(() => null);
   }, []);
 
   useEffect(() => {
@@ -141,22 +164,52 @@ export default function MatchesPage() {
 
     let cancelled = false;
     async function init(activeSession: StoredSession) {
+      await Promise.resolve();
+      if (cancelled) return;
+
+      const cacheKey = `matches:${activeSession.tenant.slug}`;
+      const cached = getCache<MatchesCachePayload>(cacheKey);
+      if (cached) {
+        setSession(activeSession);
+        setMatches(cached.matches);
+        setSportsCatalog(cached.sportsCatalog);
+        if (cached.quota) setQuota(cached.quota);
+        setLoading(false);
+      }
+
+      // Catalogue des ligues en tâche de fond non bloquante (ne retarde jamais l'affichage des matchs)
+      void fetchActiveSportsCatalog(activeSession.tenant.slug, activeSession.token)
+        .then((catalogRes) => {
+          if (cancelled || !catalogRes) return;
+          const nextSports = catalogRes.sports ?? [];
+          const nextQuota = catalogRes.quota ?? null;
+          setSportsCatalog(nextSports);
+          if (nextQuota) setQuota(nextQuota);
+          const cur = getCache<MatchesCachePayload>(cacheKey);
+          setCache<MatchesCachePayload>(cacheKey, {
+            matches: cur?.matches ?? [],
+            sportsCatalog: nextSports,
+            quota: nextQuota,
+          });
+        })
+        .catch(() => null);
+
       try {
-        const [marketRes, catalogRes] = await Promise.all([
-          fetchMarketSnapshot(activeSession.tenant.slug, activeSession.token, 1500),
-          fetchActiveSportsCatalog(activeSession.tenant.slug, activeSession.token).catch(
-            () => null
-          ),
-        ]);
+        const marketRes = await fetchMarketSnapshot(
+          activeSession.tenant.slug,
+          activeSession.token,
+          1500
+        );
         if (!cancelled) {
+          const nextMatches = marketRes.matches ?? [];
           setSession(activeSession);
-          setMatches(marketRes.matches ?? []);
-          if (catalogRes) {
-            setSportsCatalog(catalogRes.sports ?? []);
-            if (catalogRes.quota) {
-              setQuota(catalogRes.quota);
-            }
-          }
+          setMatches(nextMatches);
+          const cur = getCache<MatchesCachePayload>(cacheKey);
+          setCache<MatchesCachePayload>(cacheKey, {
+            matches: nextMatches,
+            sportsCatalog: cur?.sportsCatalog ?? [],
+            quota: cur?.quota ?? null,
+          });
         }
       } catch (err) {
         if (
@@ -167,7 +220,7 @@ export default function MatchesPage() {
           router.replace("/login");
           return;
         }
-        if (!cancelled) {
+        if (!cancelled && !cached) {
           setSession(activeSession);
           setFeedback({
             type: "error",
@@ -205,6 +258,8 @@ export default function MatchesPage() {
         mode,
         sportKey
       );
+      invalidateCache(`matches:${session.tenant.slug}`);
+      invalidateCache(`campaigns-matches:${session.tenant.slug}`);
       await reloadAllData(session);
       if (res.quota) {
         setQuota(res.quota);

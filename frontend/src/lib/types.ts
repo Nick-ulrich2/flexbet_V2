@@ -99,6 +99,12 @@ export interface ChurnTargetsResponse {
   };
   total_matching: number;
   returned_count: number;
+  tab_counts?: {
+    regular: number;
+    moderate: number;
+    urgent: number;
+    never_contact: number;
+  };
   targets: ChurnTarget[];
 }
 

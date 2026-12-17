@@ -236,7 +236,7 @@ class LegalSportsFeedAdapter(BasePlatformScraper):
                 payload = self._fetcher(url, params)
             else:
                 assert self._session is not None
-                resp = self._session.get(url, params=params, timeout=self.timeout_s)
+                resp = self._session.get(url, params=params, timeout=min(self.timeout_s, 6.0))
                 self._update_quota_from_headers(resp.headers)
                 resp.raise_for_status()
                 payload = resp.json()

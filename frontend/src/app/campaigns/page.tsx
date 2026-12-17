@@ -40,11 +40,22 @@ import {
 } from "@/lib/api";
 import { translatePersona, useLanguage } from "@/lib/i18n";
 import { clearSession, readSession, type StoredSession } from "@/lib/session";
+import { getCache, invalidateCache, setCache } from "@/lib/swrCache";
 import type {
   CampaignItem,
   ChurnSummary,
   MarketMatch,
 } from "@/lib/types";
+
+interface CampaignsCachePayload {
+  campaigns: CampaignItem[];
+  summary: ChurnSummary | null;
+}
+
+interface CampaignMatchesCachePayload {
+  matches: MarketMatch[];
+  totalMatchesCount: number;
+}
 
 type PageTab = "campaigns" | "new";
 type PlanTab = "strategy" | "team" | "security";
@@ -152,6 +163,7 @@ export default function CampaignsPage() {
   const [refreshingLive, setRefreshingLive] = useState<boolean>(false);
   const [nowMs, setNowMs] = useState<number | null>(null);
 
+  const [matchesLoading, setMatchesLoading] = useState<boolean>(false);
   const [loading, setLoading] = useState<boolean>(true);
   const [feedback, setFeedback] = useState<{
     type: "success" | "error";
@@ -173,6 +185,41 @@ export default function CampaignsPage() {
     [locale, t]
   );
 
+  const ensureMatchesLoaded = useCallback(
+    async (activeSession: StoredSession, forceRefresh = false) => {
+      const mktCacheKey = `campaigns-matches:${activeSession.tenant.slug}`;
+      if (!forceRefresh) {
+        const cachedMkt = getCache<CampaignMatchesCachePayload>(mktCacheKey);
+        if (cachedMkt) {
+          setMatches(cachedMkt.matches);
+          setTotalMatchesCount(cachedMkt.totalMatchesCount);
+          return;
+        }
+      }
+      setMatchesLoading(true);
+      try {
+        const mktRes = await fetchMarketSnapshot(
+          activeSession.tenant.slug,
+          activeSession.token,
+          2000
+        );
+        const loadedMatches = mktRes.matches ?? [];
+        const total = mktRes.counts?.matches ?? loadedMatches.length;
+        setMatches(loadedMatches);
+        setTotalMatchesCount(total);
+        setCache<CampaignMatchesCachePayload>(mktCacheKey, {
+          matches: loadedMatches,
+          totalMatchesCount: total,
+        });
+      } catch {
+        // Silently preserve existing state if background match load fails.
+      } finally {
+        setMatchesLoading(false);
+      }
+    },
+    []
+  );
+
   useEffect(() => {
     const stored = readSession();
     if (!stored) {
@@ -184,28 +231,67 @@ export default function CampaignsPage() {
 
     async function loadInitial() {
       if (!stored) return;
+      await Promise.resolve();
+      if (cancelled) return;
+
+      const cacheKey = `campaigns:${stored.tenant.slug}`;
+      const cached = getCache<CampaignsCachePayload>(cacheKey);
+      if (cached) {
+        setSession(stored);
+        setCampaigns(cached.campaigns);
+        setSummary(cached.summary);
+        if (cached.campaigns.length > 0) {
+          setSelectedId(cached.campaigns[0].campaign_id);
+          setSmsDraft(
+            cached.campaigns[0].sms_text ||
+              cached.campaigns[0].brief?.sms_draft?.sms_text ||
+              ""
+          );
+        } else {
+          setActiveTab("new");
+          void ensureMatchesLoaded(stored);
+        }
+        setLoading(false);
+      }
+
+      const cachedMkt = getCache<CampaignMatchesCachePayload>(
+        `campaigns-matches:${stored.tenant.slug}`
+      );
+      if (cachedMkt) {
+        setMatches(cachedMkt.matches);
+        setTotalMatchesCount(cachedMkt.totalMatchesCount);
+      }
+
       try {
-        const [campRes, sumRes, mktRes] = await Promise.all([
+        const [campRes, sumRes] = await Promise.all([
           fetchCampaigns(stored.tenant.slug, stored.token),
           fetchChurnSummary(stored.tenant.slug, stored.token).catch(() => null),
-          fetchMarketSnapshot(stored.tenant.slug, stored.token, 2000).catch(() => null),
         ]);
         if (cancelled) return;
 
         setSession(stored);
         const list = campRes.campaigns ?? [];
         setCampaigns(list);
+        setSummary(sumRes);
+        setCache<CampaignsCachePayload>(cacheKey, {
+          campaigns: list,
+          summary: sumRes,
+        });
+
         if (list.length > 0) {
-          setSelectedId(list[0].campaign_id);
-          setSmsDraft(list[0].sms_text || list[0].brief?.sms_draft?.sms_text || "");
+          setSelectedId((prev) =>
+            prev && list.some((c) => c.campaign_id === prev)
+              ? prev
+              : list[0].campaign_id
+          );
+          setSmsDraft((prev) =>
+            prev
+              ? prev
+              : list[0].sms_text || list[0].brief?.sms_draft?.sms_text || ""
+          );
         } else {
           setActiveTab("new");
-        }
-        if (sumRes) setSummary(sumRes);
-        if (mktRes) {
-          const loadedMatches = mktRes.matches ?? [];
-          setMatches(loadedMatches);
-          setTotalMatchesCount(mktRes.counts?.matches ?? loadedMatches.length);
+          void ensureMatchesLoaded(stored);
         }
         setNowMs(Date.now());
       } catch (err) {
@@ -215,16 +301,18 @@ export default function CampaignsPage() {
           router.replace("/login");
           return;
         }
-        setFeedback({
-          type: "error",
-          text:
-            err instanceof Error
-              ? err.message
-              : t(
-                  "Impossible de charger vos campagnes.",
-                  "Unable to load your campaigns."
-                ),
-        });
+        if (!cached) {
+          setFeedback({
+            type: "error",
+            text:
+              err instanceof Error
+                ? err.message
+                : t(
+                    "Impossible de charger vos campagnes.",
+                    "Unable to load your campaigns."
+                  ),
+          });
+        }
       } finally {
         if (!cancelled) setLoading(false);
       }
@@ -240,7 +328,7 @@ export default function CampaignsPage() {
       cancelled = true;
       window.clearInterval(timer);
     };
-  }, [router, t]);
+  }, [ensureMatchesLoaded, router, t]);
 
   const selected = useMemo(
     () => campaigns.find((c) => c.campaign_id === selectedId) ?? campaigns[0] ?? null,
@@ -328,8 +416,14 @@ export default function CampaignsPage() {
       await refreshSportsFeed(session.tenant.slug, session.token, "fast");
       const mktRes = await fetchMarketSnapshot(session.tenant.slug, session.token, 2000);
       const loaded = mktRes.matches ?? [];
+      const total = mktRes.counts?.matches ?? loaded.length;
       setMatches(loaded);
-      setTotalMatchesCount(mktRes.counts?.matches ?? loaded.length);
+      setTotalMatchesCount(total);
+      setCache<CampaignMatchesCachePayload>(
+        `campaigns-matches:${session.tenant.slug}`,
+        { matches: loaded, totalMatchesCount: total }
+      );
+      invalidateCache(`matches:${session.tenant.slug}`);
       setNowMs(Date.now());
       const liveCount = loaded.filter((m) => m.match_status === "live").length;
       setFeedback({
@@ -367,8 +461,8 @@ export default function CampaignsPage() {
         selected.campaign_id,
         smsDraft
       );
-      setCampaigns((prev) =>
-        prev.map((c) =>
+      setCampaigns((prev) => {
+        const nextList = prev.map((c) =>
           c.campaign_id === selected.campaign_id
             ? {
                 ...c,
@@ -382,8 +476,14 @@ export default function CampaignsPage() {
                 },
               }
             : c
-        )
-      );
+        );
+        setCache<CampaignsCachePayload>(`campaigns:${session.tenant.slug}`, {
+          campaigns: nextList,
+          summary,
+        });
+        return nextList;
+      });
+      invalidateCache(`emails:${session.tenant.slug}`);
       setFeedback({
         type: "success",
         text: t("SMS mis à jour et enregistré.", "SMS updated and saved."),
@@ -481,7 +581,15 @@ export default function CampaignsPage() {
         created_at_utc: res.created_at_utc,
       };
 
-      setCampaigns((prev) => [newItem, ...prev]);
+      setCampaigns((prev) => {
+        const nextList = [newItem, ...prev];
+        setCache<CampaignsCachePayload>(`campaigns:${session.tenant.slug}`, {
+          campaigns: nextList,
+          summary,
+        });
+        return nextList;
+      });
+      invalidateCache(`emails:${session.tenant.slug}`);
       selectCampaign(newItem);
       setActiveTab("campaigns");
       setFeedback({
@@ -559,7 +667,10 @@ export default function CampaignsPage() {
 
             <button
               type="button"
-              onClick={() => setActiveTab("new")}
+              onClick={() => {
+                setActiveTab("new");
+                if (session) void ensureMatchesLoaded(session);
+              }}
               className={`inline-flex items-center gap-2 rounded-lg px-3.5 py-2 text-xs font-semibold transition-all ${
                 activeTab === "new"
                   ? "bg-slate-900 text-white shadow-sm"
@@ -1154,11 +1265,20 @@ export default function CampaignsPage() {
                   </h2>
                 </div>
                 <span className="text-xs font-medium text-slate-500">
-                  {totalMatchesCount}{" "}
-                  {t("matchs synchronisés ·", "synced matches ·")}{" "}
-                  <strong className="text-[#DC2626]">
-                    {liveMatches.length} {t("en direct", "live")}
-                  </strong>
+                  {matchesLoading ? (
+                    <span className="inline-flex items-center gap-1">
+                      <Loader2 className="h-3 w-3 animate-spin" />
+                      {t("Chargement des matchs...", "Loading matches...")}
+                    </span>
+                  ) : (
+                    <>
+                      {totalMatchesCount}{" "}
+                      {t("matchs synchronisés ·", "synced matches ·")}{" "}
+                      <strong className="text-[#DC2626]">
+                        {liveMatches.length} {t("en direct", "live")}
+                      </strong>
+                    </>
+                  )}
                 </span>
               </div>
 

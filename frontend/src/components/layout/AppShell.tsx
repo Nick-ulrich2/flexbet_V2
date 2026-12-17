@@ -19,6 +19,7 @@ import { LanguageSwitcher } from "@/components/i18n/LanguageSwitcher";
 import { fetchTenants, logoutSession } from "@/lib/api";
 import { useLanguage } from "@/lib/i18n";
 import { clearSession, readSession, saveSession } from "@/lib/session";
+import { getCache, invalidateCache, setCache } from "@/lib/swrCache";
 import type { AuthUser, Tenant } from "@/lib/types";
 
 interface AppShellProps {
@@ -56,8 +57,14 @@ export function AppShell({ tenant, user, token, children }: AppShellProps) {
     if (!isGroupAdmin) return;
     let cancelled = false;
     async function loadBrands() {
+      await Promise.resolve();
+      const cached = getCache<Tenant[]>("tenants:list");
+      if (cached && !cancelled) {
+        setAvailableTenants(cached);
+      }
       try {
         const list = await fetchTenants();
+        setCache("tenants:list", list);
         if (!cancelled) {
           setAvailableTenants(list);
         }
@@ -75,6 +82,7 @@ export function AppShell({ tenant, user, token, children }: AppShellProps) {
     const nextTenant = availableTenants.find((item) => item.slug === nextSlug);
     const current = readSession();
     if (!nextTenant || !current) return;
+    invalidateCache();
     saveSession(
       {
         token: current.token,
@@ -102,6 +110,7 @@ export function AppShell({ tenant, user, token, children }: AppShellProps) {
       // Ignore already-expired tokens and clear local session cleanly.
     }
     clearSession();
+    invalidateCache();
     router.replace("/login");
   }
 

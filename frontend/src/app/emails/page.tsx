@@ -27,7 +27,14 @@ import {
 } from "@/lib/api";
 import { useLanguage } from "@/lib/i18n";
 import { clearSession, readSession, type StoredSession } from "@/lib/session";
+import { getCache, invalidateCache, setCache } from "@/lib/swrCache";
 import type { CampaignItem, EmailScheduleItem } from "@/lib/types";
+
+interface EmailsCachePayload {
+  schedules: EmailScheduleItem[];
+  smtpConfigured: boolean;
+  campaigns: CampaignItem[];
+}
 
 export default function EmailsPage() {
   const router = useRouter();
@@ -85,11 +92,18 @@ export default function EmailsPage() {
           fetchEmailSchedules(activeSession.tenant.slug, activeSession.token),
           fetchCampaigns(activeSession.tenant.slug, activeSession.token),
         ]);
-        setSession(activeSession);
-        setSchedules(schedRes.schedules ?? []);
-        setSmtpConfigured(Boolean(schedRes.smtp_configured));
+        const nextSchedules = schedRes.schedules ?? [];
+        const nextSmtp = Boolean(schedRes.smtp_configured);
         const cmpList = cmpRes.campaigns ?? [];
+        setSession(activeSession);
+        setSchedules(nextSchedules);
+        setSmtpConfigured(nextSmtp);
         setCampaigns(cmpList);
+        setCache<EmailsCachePayload>(`emails:${activeSession.tenant.slug}`, {
+          schedules: nextSchedules,
+          smtpConfigured: nextSmtp,
+          campaigns: cmpList,
+        });
         if (cmpList.length > 0) {
           setSelectedCampaignId((prev) =>
             prev && cmpList.some((c) => c.campaign_id === prev)
@@ -130,17 +144,43 @@ export default function EmailsPage() {
 
     let cancelled = false;
     async function init(activeSession: StoredSession) {
+      await Promise.resolve();
+      if (cancelled) return;
+      const cacheKey = `emails:${activeSession.tenant.slug}`;
+      const cached = getCache<EmailsCachePayload>(cacheKey);
+      if (cached) {
+        setSession(activeSession);
+        setSchedules(cached.schedules);
+        setSmtpConfigured(cached.smtpConfigured);
+        setCampaigns(cached.campaigns);
+        if (cached.campaigns.length > 0) {
+          setSelectedCampaignId((prev) =>
+            prev && cached.campaigns.some((c) => c.campaign_id === prev)
+              ? prev
+              : cached.campaigns[0].campaign_id
+          );
+        }
+        setLoading(false);
+      }
+
       try {
         const [schedRes, cmpRes] = await Promise.all([
           fetchEmailSchedules(activeSession.tenant.slug, activeSession.token),
           fetchCampaigns(activeSession.tenant.slug, activeSession.token),
         ]);
         if (cancelled) return;
-        setSession(activeSession);
-        setSchedules(schedRes.schedules ?? []);
-        setSmtpConfigured(Boolean(schedRes.smtp_configured));
+        const nextSchedules = schedRes.schedules ?? [];
+        const nextSmtp = Boolean(schedRes.smtp_configured);
         const cmpList = cmpRes.campaigns ?? [];
+        setSession(activeSession);
+        setSchedules(nextSchedules);
+        setSmtpConfigured(nextSmtp);
         setCampaigns(cmpList);
+        setCache<EmailsCachePayload>(cacheKey, {
+          schedules: nextSchedules,
+          smtpConfigured: nextSmtp,
+          campaigns: cmpList,
+        });
         if (cmpList.length > 0) {
           setSelectedCampaignId((prev) =>
             prev && cmpList.some((c) => c.campaign_id === prev)
@@ -157,7 +197,7 @@ export default function EmailsPage() {
           router.replace("/login");
           return;
         }
-        if (!cancelled) {
+        if (!cancelled && !cached) {
           setSession(activeSession);
           setFeedback({
             type: "error",
@@ -206,6 +246,7 @@ export default function EmailsPage() {
           include_excel: includeExcel,
         }
       );
+      invalidateCache(`emails:${session.tenant.slug}`);
       setSchedules((prev) => [created, ...prev]);
       setRecipientEmail("");
       setFeedback({
@@ -241,6 +282,7 @@ export default function EmailsPage() {
         session.token,
         scheduleId
       );
+      invalidateCache(`emails:${session.tenant.slug}`);
       setSchedules((prev) =>
         prev.filter((item) => item.schedule_id !== scheduleId)
       );
@@ -283,6 +325,7 @@ export default function EmailsPage() {
           campaign_id: selectedCampaignId || undefined,
         }
       );
+      invalidateCache(`emails:${session.tenant.slug}`);
       await loadData(session);
       const effectiveMode = res.mode || res.status || "";
       const isDryRun = effectiveMode === "dry_run_eml" || !smtpConfigured;

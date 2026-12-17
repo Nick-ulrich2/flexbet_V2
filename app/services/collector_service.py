@@ -4,6 +4,8 @@ from __future__ import annotations
 
 import inspect
 import json
+import threading
+import time
 import uuid
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
@@ -12,6 +14,12 @@ from typing import Any
 from app.collector.base import BasePlatformScraper, ScrapeBatch
 from app.collector.registry import get_scraper_for_tenant
 from app.db.database import get_connection
+
+_ACTIVE_SPORTS_TTL_S = 1200.0
+_ACTIVE_SPORTS_LOCK = threading.Lock()
+_ACTIVE_SPORTS_CACHE: dict[
+    str, tuple[float, list[dict[str, Any]], dict[str, Any] | None]
+] = {}
 
 
 class CollectorError(Exception):
@@ -274,9 +282,39 @@ def get_tenant_active_sports_catalog(
     except NotImplementedError as exc:
         raise CollectorError(str(exc), status_code=501) from exc
 
+    adapter_key = str(tenant["scraper_adapter"] or "legal_sports_feed")
     raw_sports: list[dict[str, Any]] = []
-    if hasattr(active_scraper, "fetch_active_sports"):
-        raw_sports = active_scraper.fetch_active_sports(include_outrights=False)
+    cached_quota: dict[str, Any] | None = None
+    stale_sports: list[dict[str, Any]] = []
+
+    if scraper is None:
+        now_mono = time.monotonic()
+        with _ACTIVE_SPORTS_LOCK:
+            hit = _ACTIVE_SPORTS_CACHE.get(adapter_key)
+            if hit is not None:
+                cached_ts, cached_list, hit_quota = hit
+                if (now_mono - cached_ts) < _ACTIVE_SPORTS_TTL_S and cached_list:
+                    raw_sports = cached_list
+                    cached_quota = hit_quota
+                else:
+                    stale_sports = cached_list
+                    cached_quota = hit_quota
+
+    if not raw_sports and hasattr(active_scraper, "fetch_active_sports"):
+        fetched = active_scraper.fetch_active_sports(include_outrights=False)
+        live_quota = getattr(active_scraper, "last_quota", None)
+        if fetched:
+            raw_sports = fetched
+            cached_quota = live_quota or cached_quota
+            if scraper is None:
+                with _ACTIVE_SPORTS_LOCK:
+                    _ACTIVE_SPORTS_CACHE[adapter_key] = (
+                        time.monotonic(),
+                        fetched,
+                        cached_quota,
+                    )
+        elif stale_sports:
+            raw_sports = stale_sports
 
     enriched: list[dict[str, Any]] = []
     for sp in raw_sports:
@@ -298,7 +336,7 @@ def get_tenant_active_sports_catalog(
         "tenant_slug": tenant["slug"],
         "total_active_sports": len(enriched),
         "sports": enriched,
-        "quota": getattr(active_scraper, "last_quota", None),
+        "quota": cached_quota if scraper is None and cached_quota is not None else getattr(active_scraper, "last_quota", None),
     }
 
 

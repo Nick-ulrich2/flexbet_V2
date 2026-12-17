@@ -381,6 +381,27 @@ def list_churn_targets(
         safe_limit = max(1, min(int(limit), 200))
         safe_offset = max(0, int(offset))
 
+        base_where_sql, base_params = _build_targets_where(
+            tenant["id"],
+            exclude_rg=False,
+            only_rg=False,
+            risk_level=None,
+            persona=persona,
+            search=search,
+        )
+        tab_row = conn.execute(
+            f"""
+            SELECT
+                COALESCE(SUM(CASE WHEN responsible_gambling_flag = 0 AND risk_level = 'Faible' THEN 1 ELSE 0 END), 0) AS regular,
+                COALESCE(SUM(CASE WHEN responsible_gambling_flag = 0 AND risk_level = 'Modéré' THEN 1 ELSE 0 END), 0) AS moderate,
+                COALESCE(SUM(CASE WHEN responsible_gambling_flag = 0 AND risk_level = 'Critique' THEN 1 ELSE 0 END), 0) AS urgent,
+                COALESCE(SUM(CASE WHEN responsible_gambling_flag = 1 THEN 1 ELSE 0 END), 0) AS never_contact
+            FROM player_churn_scores
+            WHERE {base_where_sql}
+            """,
+            tuple(base_params),
+        ).fetchone()
+
         total_matching = conn.execute(
             f"SELECT COUNT(*) AS cnt FROM player_churn_scores WHERE {where_sql}",
             tuple(params),
@@ -407,6 +428,12 @@ def list_churn_targets(
         "pagination": {"limit": safe_limit, "offset": safe_offset},
         "total_matching": int(total_matching),
         "returned_count": len(rows),
+        "tab_counts": {
+            "regular": int(tab_row["regular"] or 0),
+            "moderate": int(tab_row["moderate"] or 0),
+            "urgent": int(tab_row["urgent"] or 0),
+            "never_contact": int(tab_row["never_contact"] or 0),
+        },
         "targets": [
             {
                 "player_ref": r["player_ref"],

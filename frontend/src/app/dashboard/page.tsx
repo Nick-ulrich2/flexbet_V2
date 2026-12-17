@@ -37,7 +37,23 @@ import {
   useLanguage,
 } from "@/lib/i18n";
 import { clearSession, readSession, type StoredSession } from "@/lib/session";
+import { getCache, invalidateCache, setCache } from "@/lib/swrCache";
 import type { ChurnSummary, ChurnTarget, WorkspaceContext } from "@/lib/types";
+
+interface DashboardCounts {
+  regular: number;
+  moderate: number;
+  urgent: number;
+  neverContact: number;
+}
+
+interface DashboardCachePayload {
+  context: WorkspaceContext;
+  summary: ChurnSummary;
+  targets: ChurnTarget[];
+  totalMatching: number;
+  counts: DashboardCounts;
+}
 
 type ListCategory = "regular" | "moderate" | "urgent" | "never_contact";
 
@@ -96,62 +112,6 @@ export default function DashboardPage() {
     [lang]
   );
 
-  const fetchTabCounts = useCallback(
-    async (
-      slug: string,
-      token: string,
-      opts: { persona?: string; search?: string } = {}
-    ) => {
-      const [regRes, modRes, urgentRes, neverRes] = await Promise.all([
-        fetchChurnTargets(slug, token, {
-          excludeRg: true,
-          riskLevel: "Faible",
-          persona: opts.persona || undefined,
-          search: opts.search || undefined,
-          limit: 1,
-        }),
-        fetchChurnTargets(slug, token, {
-          excludeRg: true,
-          riskLevel: "Modéré",
-          persona: opts.persona || undefined,
-          search: opts.search || undefined,
-          limit: 1,
-        }),
-        fetchChurnTargets(slug, token, {
-          excludeRg: true,
-          riskLevel: "Critique",
-          persona: opts.persona || undefined,
-          search: opts.search || undefined,
-          limit: 1,
-        }),
-        fetchChurnTargets(slug, token, {
-          excludeRg: false,
-          onlyRg: true,
-          persona: opts.persona || undefined,
-          search: opts.search || undefined,
-          limit: 1,
-        }),
-      ]);
-      const counts = {
-        regular: regRes.total_matching,
-        moderate: modRes.total_matching,
-        urgent: urgentRes.total_matching,
-        neverContact: neverRes.total_matching,
-      };
-      setTabCounts(counts);
-      return counts;
-    },
-    []
-  );
-
-  const fetchCategoryCounts = useCallback(
-    async (slug: string, token: string) => {
-      const counts = await fetchTabCounts(slug, token, {});
-      setCategoryCounts(counts);
-    },
-    [fetchTabCounts]
-  );
-
   const fetchActiveList = useCallback(
     async (
       slug: string,
@@ -201,6 +161,21 @@ export default function DashboardPage() {
       const res = await fetchChurnTargets(slug, token, params);
       setTargets(res.targets);
       setTotalMatching(res.total_matching);
+
+      let resolvedCounts: DashboardCounts | null = null;
+      if (res.tab_counts) {
+        resolvedCounts = {
+          regular: res.tab_counts.regular,
+          moderate: res.tab_counts.moderate,
+          urgent: res.tab_counts.urgent,
+          neverContact: res.tab_counts.never_contact,
+        };
+        setTabCounts(resolvedCounts);
+        if (!opts.persona && !opts.search) {
+          setCategoryCounts(resolvedCounts);
+        }
+      }
+      return { res, resolvedCounts };
     },
     []
   );
@@ -213,7 +188,7 @@ export default function DashboardPage() {
     setSession(activeSession);
     setContext(ws);
     setSummary(churnSum);
-    return churnSum;
+    return { ws, churnSum };
   }, []);
 
   useEffect(() => {
@@ -225,19 +200,49 @@ export default function DashboardPage() {
 
     let cancelled = false;
     async function init(activeSession: StoredSession) {
+      await Promise.resolve();
+      if (cancelled) return;
+      const cacheKey = `dashboard:${activeSession.tenant.slug}`;
+      const cached = getCache<DashboardCachePayload>(cacheKey);
+      if (cached) {
+        setSession(activeSession);
+        setContext(cached.context);
+        setSummary(cached.summary);
+        setTargets(cached.targets);
+        setTotalMatching(cached.totalMatching);
+        setCategoryCounts(cached.counts);
+        setTabCounts(cached.counts);
+        setLoading(false);
+      }
+
       try {
-        const churnSum = await loadOverview(activeSession);
+        const { ws, churnSum } = await loadOverview(activeSession);
         if (cancelled) return;
         if (churnSum.has_model) {
-          await Promise.all([
-            fetchCategoryCounts(activeSession.tenant.slug, activeSession.token),
-            fetchActiveList(activeSession.tenant.slug, activeSession.token, {
+          const { res, resolvedCounts } = await fetchActiveList(
+            activeSession.tenant.slug,
+            activeSession.token,
+            {
               cat: "moderate",
               persona: "",
               search: "",
               offset: 0,
-            }),
-          ]);
+            }
+          );
+          if (cancelled) return;
+          const countsToCache = resolvedCounts ?? {
+            regular: 0,
+            moderate: res.total_matching,
+            urgent: 0,
+            neverContact: 0,
+          };
+          setCache<DashboardCachePayload>(cacheKey, {
+            context: ws,
+            summary: churnSum,
+            targets: res.targets,
+            totalMatching: res.total_matching,
+            counts: countsToCache,
+          });
         }
       } catch (err) {
         if (
@@ -248,7 +253,7 @@ export default function DashboardPage() {
           router.replace("/login");
           return;
         }
-        if (!cancelled) {
+        if (!cancelled && !cached) {
           setSession(activeSession);
           setFeedback({
             type: "error",
@@ -269,7 +274,7 @@ export default function DashboardPage() {
     return () => {
       cancelled = true;
     };
-  }, [fetchActiveList, fetchCategoryCounts, loadOverview, router]);
+  }, [fetchActiveList, loadOverview, router]);
 
   const applyListFilter = useCallback(
     async (opts: {
@@ -279,25 +284,13 @@ export default function DashboardPage() {
       offset: number;
     }) => {
       if (!session || !summary?.has_model) return;
-      const filterChanged =
-        opts.persona !== selectedPersona || opts.search !== activeSearch;
       setCategory(opts.cat);
       setSelectedPersona(opts.persona);
       setActiveSearch(opts.search);
       setPageOffset(opts.offset);
       setTargetsLoading(true);
       try {
-        if (filterChanged) {
-          await Promise.all([
-            fetchActiveList(session.tenant.slug, session.token, opts),
-            fetchTabCounts(session.tenant.slug, session.token, {
-              persona: opts.persona,
-              search: opts.search,
-            }),
-          ]);
-        } else {
-          await fetchActiveList(session.tenant.slug, session.token, opts);
-        }
+        await fetchActiveList(session.tenant.slug, session.token, opts);
       } catch (err) {
         if (
           err instanceof ApiError &&
@@ -311,15 +304,7 @@ export default function DashboardPage() {
         setTargetsLoading(false);
       }
     },
-    [
-      activeSearch,
-      fetchActiveList,
-      fetchTabCounts,
-      router,
-      selectedPersona,
-      session,
-      summary?.has_model,
-    ]
+    [fetchActiveList, router, session, summary?.has_model]
   );
 
   async function handleExportCsv() {
@@ -418,18 +403,30 @@ export default function DashboardPage() {
         session.tenant.slug,
         session.token
       );
-      const churnSum = await loadOverview(session);
+      invalidateCache(`dashboard:${session.tenant.slug}`);
+      invalidateCache(`campaigns:${session.tenant.slug}`);
+      const { ws, churnSum } = await loadOverview(session);
       if (churnSum.has_model) {
-        await Promise.all([
-          fetchCategoryCounts(session.tenant.slug, session.token),
-          fetchActiveList(session.tenant.slug, session.token, {
+        const { res, resolvedCounts } = await fetchActiveList(
+          session.tenant.slug,
+          session.token,
+          {
             cat: category,
             persona: selectedPersona,
             search: activeSearch,
             offset: 0,
-          }),
-        ]);
+          }
+        );
         setPageOffset(0);
+        if (!selectedPersona && !activeSearch && resolvedCounts) {
+          setCache<DashboardCachePayload>(`dashboard:${session.tenant.slug}`, {
+            context: ws,
+            summary: churnSum,
+            targets: res.targets,
+            totalMatching: res.total_matching,
+            counts: resolvedCounts,
+          });
+        }
       }
       setFeedback({
         type: "success",
@@ -471,18 +468,30 @@ export default function DashboardPage() {
         csvText
       );
       await trainChurnModel(session.tenant.slug, session.token);
-      const churnSum = await loadOverview(session);
+      invalidateCache(`dashboard:${session.tenant.slug}`);
+      invalidateCache(`campaigns:${session.tenant.slug}`);
+      const { ws, churnSum } = await loadOverview(session);
       if (churnSum.has_model) {
-        await Promise.all([
-          fetchCategoryCounts(session.tenant.slug, session.token),
-          fetchActiveList(session.tenant.slug, session.token, {
+        const { res, resolvedCounts } = await fetchActiveList(
+          session.tenant.slug,
+          session.token,
+          {
             cat: category,
             persona: selectedPersona,
             search: activeSearch,
             offset: 0,
-          }),
-        ]);
+          }
+        );
         setPageOffset(0);
+        if (!selectedPersona && !activeSearch && resolvedCounts) {
+          setCache<DashboardCachePayload>(`dashboard:${session.tenant.slug}`, {
+            context: ws,
+            summary: churnSum,
+            targets: res.targets,
+            totalMatching: res.total_matching,
+            counts: resolvedCounts,
+          });
+        }
       }
       setFeedback({
         type: "success",
