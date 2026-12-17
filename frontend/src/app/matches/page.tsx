@@ -510,9 +510,9 @@ export default function MatchesPage() {
         </div>
       )}
 
-      <section className="rounded-2xl border border-[#E5E7EB] bg-white p-5 sm:p-6 shadow-[0_1px_3px_rgba(18,18,21,0.04)]">
+      <div className="mb-5 space-y-3">
         {/* Disciplines */}
-        <div className="flex flex-wrap items-center gap-2 border-b border-[#E5E7EB] pb-4">
+        <div className="flex flex-wrap items-center gap-2">
           {groupTabs.map((tab) => {
             const active = selectedGroup === tab.label;
             return (
@@ -527,7 +527,7 @@ export default function MatchesPage() {
                 className={`inline-flex cursor-pointer items-center gap-1.5 rounded-xl px-3 py-1.5 text-xs font-medium transition-colors ${
                   active
                     ? "bg-[#121215] text-white"
-                    : "border border-[#E5E7EB] bg-[#F9FAFB] text-[#374151] hover:bg-[#F3F4F6]"
+                    : "border border-[#E5E7EB] bg-white text-[#374151] hover:bg-[#F3F4F6]"
                 }`}
               >
                 <span>{translateSportGroup(tab.label, lang)}</span>
@@ -544,7 +544,7 @@ export default function MatchesPage() {
         </div>
 
         {/* Statuts + Recherche + Compétitions */}
-        <div className="mt-4 flex flex-col gap-3 border-b border-[#E5E7EB] pb-4 lg:flex-row lg:items-center lg:justify-between">
+        <div className="flex flex-col gap-3 lg:flex-row lg:items-center lg:justify-between">
           <div className="flex flex-wrap items-center gap-2">
             {(
               [
@@ -605,7 +605,7 @@ export default function MatchesPage() {
                   "Rechercher une équipe ou compétition",
                   "Search a team or competition"
                 )}
-                className="w-full rounded-xl border border-[#D1D5DB] bg-[#F9FAFB] py-2 pl-9 pr-3.5 text-xs sm:text-sm text-[#121215] placeholder:text-[#9CA3AF] focus:border-[#B10036] focus:bg-white focus:outline-none"
+                className="w-full rounded-xl border border-[#D1D5DB] bg-white py-2 pl-9 pr-3.5 text-xs sm:text-sm text-[#121215] placeholder:text-[#9CA3AF] focus:border-[#B10036] focus:bg-white focus:outline-none"
               />
             </div>
 
@@ -619,7 +619,7 @@ export default function MatchesPage() {
                 setSelectedLeague(e.target.value);
                 setVisibleLimit(PAGE_SIZE);
               }}
-              className="rounded-xl border border-[#D1D5DB] bg-[#F9FAFB] px-3 py-2 text-xs sm:text-sm font-medium text-[#121215] focus:border-[#B10036] focus:bg-white focus:outline-none"
+              className="rounded-xl border border-[#D1D5DB] bg-white px-3 py-2 text-xs sm:text-sm font-medium text-[#121215] focus:border-[#B10036] focus:bg-white focus:outline-none"
             >
               <option value="Toutes">
                 {t("Toutes les compétitions", "All competitions")} ({leagueOptions.length})
@@ -650,7 +650,9 @@ export default function MatchesPage() {
             )}
           </div>
         </div>
+      </div>
 
+      <section className="rounded-2xl border border-[#E5E7EB] bg-white p-5 sm:p-6 shadow-[0_1px_3px_rgba(18,18,21,0.04)]">
         {/* Tableau des matchs */}
         {loading ? (
           <div className="mt-4 space-y-2.5">

@@ -619,7 +619,7 @@ export default function CampaignsPage() {
             ) : (
               <div className="space-y-6">
                 {/* 1. BANNIÈRE COMPACTE DU HAUT */}
-                <section className="rounded-2xl border border-slate-200 bg-white p-4 sm:p-5 shadow-sm">
+                <section className="py-1">
                   <div className="flex flex-col lg:flex-row lg:items-center lg:justify-between gap-4">
                     <div className="space-y-2.5 min-w-0 flex-1">
                       <div className="flex flex-wrap items-center gap-2.5">
@@ -635,7 +635,7 @@ export default function CampaignsPage() {
                             );
                             if (found) selectCampaign(found);
                           }}
-                          className="rounded-lg border border-slate-300 bg-slate-50 px-3 py-1.5 text-xs font-semibold text-slate-800 max-w-md truncate focus:outline-none focus:ring-2 focus:ring-slate-900"
+                          className="rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-xs font-semibold text-slate-800 max-w-md truncate focus:outline-none focus:ring-2 focus:ring-slate-900"
                         >
                           {campaigns.map((c) => (
                             <option key={c.campaign_id} value={c.campaign_id}>
