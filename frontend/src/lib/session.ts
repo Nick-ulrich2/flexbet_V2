@@ -57,5 +57,5 @@ export function getBrandLogoPath(slug?: string): string {
   if (slug === "plateforme-bet-2") {
     return "/brands/platform-2.png";
   }
-  return "/brands/flexbet.png";
+  return "/brands/koraiq.png";
 }

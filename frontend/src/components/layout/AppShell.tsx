@@ -87,7 +87,7 @@ export function AppShell({ tenant, user, token, children }: AppShellProps) {
     window.location.reload();
   }
 
-  const initials = (user.full_name || user.email || "FB")
+  const initials = (user.full_name || user.email || "KQ")
     .split(/\s+/)
     .filter(Boolean)
     .slice(0, 2)
@@ -117,8 +117,8 @@ export function AppShell({ tenant, user, token, children }: AppShellProps) {
         <div className="px-3.5 pb-1">
           <Link href="/dashboard" className="inline-flex items-center py-1">
             <Image
-              src="/brands/flexbet.png"
-              alt="FlexBet"
+              src="/brands/koraiq.png"
+              alt="KoraIQ"
               width={180}
               height={42}
               priority
@@ -207,7 +207,7 @@ export function AppShell({ tenant, user, token, children }: AppShellProps) {
 
         <div className="flex items-center gap-3 rounded-xl px-3.5 py-1.5">
           <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-[#B10036]/10 text-xs font-semibold text-[#B10036] ring-1 ring-[#B10036]/25">
-            {initials || "FB"}
+            {initials || "KQ"}
           </div>
           <div className="min-w-0 flex-1">
             <p className="truncate text-xs font-semibold text-[#121215]">

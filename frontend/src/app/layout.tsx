@@ -16,7 +16,7 @@ const inter = Inter({
 });
 
 export const metadata: Metadata = {
-  title: "FlexBet Retention AI — Plateforme Multi-Marques",
+  title: "KoraIQ — Plateforme IA Anti-Churn Multi-Marques",
   description: "Pilotage prédictif du churn et IA Stratège multi-plateformes.",
 };
 

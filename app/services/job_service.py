@@ -16,7 +16,7 @@ from app.db.database import get_connection
 from app.services.collector_service import CollectorError, run_tenant_scrape
 
 logger = logging.getLogger(__name__)
-_SCRAPE_EXECUTOR = ThreadPoolExecutor(max_workers=2, thread_name_prefix="flexbet-scrape")
+_SCRAPE_EXECUTOR = ThreadPoolExecutor(max_workers=2, thread_name_prefix="koraiq-scrape")
 
 
 def _utc_now_iso() -> str:

@@ -249,7 +249,7 @@ export default function LoginPage() {
   return (
     <main className="min-h-screen bg-[#FCFBFA] p-3 sm:p-5 lg:p-6">
       <div className="mx-auto grid min-h-[calc(100vh-1.5rem)] sm:min-h-[calc(100vh-2.5rem)] lg:min-h-[calc(100vh-3rem)] max-w-[1440px] grid-cols-1 gap-4 lg:grid-cols-2 lg:gap-6">
-        {/* Moitié gauche : Panneau visuel éditorial FlexBet (masqué sur mobile) */}
+        {/* Moitié gauche : Panneau visuel éditorial KoraIQ (masqué sur mobile) */}
         <LoginArtworkPanel />
 
         {/* Moitié droite : Sélecteur Langue + Formulaire centré verticalement */}
@@ -262,20 +262,20 @@ export default function LoginPage() {
           </div>
 
           <div className="flex flex-1 w-full max-w-[400px] flex-col items-center justify-center py-4">
-            {/* Logo maison mère FlexBet */}
+            {/* Logo KoraIQ */}
             <div className="mb-20 flex items-center justify-center">
               <Image
-                src="/brands/flexbet.png"
-                alt="FlexBet Betting Solutions"
+                src="/brands/koraiq.png"
+                alt="KoraIQ"
                 width={440}
                 height={110}
                 priority
-                className="h-16 sm:h-20 lg:h-24 w-auto max-w-[340px] object-contain contrast-[1.12] drop-shadow-[0_0_0.5px_rgba(18,18,21,0.6)]"
+                className="h-16 sm:h-20 lg:h-24 w-auto max-w-[340px] object-contain"
               />
             </div>
 
             {/* Titre et sous-titre */}
-            <div className="mb-8 w-full text-center">
+            <div className="mb-16 w-full text-center">
               <h1 className="font-serif text-[2.2rem] sm:text-[2.45rem] font-semibold leading-tight tracking-[-0.02em] text-[#121215]">
                 {t("Connexion", "Sign in")}
               </h1>
@@ -455,7 +455,7 @@ export default function LoginPage() {
                   required
                   value={email}
                   onChange={(e) => setEmail(e.target.value)}
-                  placeholder={t("prenom.nom@flexbet.com", "firstname.lastname@flexbet.com")}
+                  placeholder={t("prenom.nom@koraiq.ai", "firstname.lastname@koraiq.ai")}
                   disabled={submitting}
                   className="w-full rounded-xl border border-[#D1D5DB] bg-white px-4 py-3 text-sm text-[#121215] shadow-[0_1px_2px_rgba(18,18,21,0.04)] placeholder:text-[#9CA3AF] transition-colors hover:border-[#9CA3AF] focus:border-[#B10036] focus:outline-none focus:ring-3 focus:ring-[#B10036]/12 disabled:opacity-60"
                 />
@@ -531,8 +531,8 @@ export default function LoginPage() {
                       <HelpCircle className="mt-0.5 h-3.5 w-3.5 shrink-0 text-[#B10036]" />
                       <span>
                         {t(
-                          "Pour réinitialiser votre accès, contactez votre administrateur FlexBet ou écrivez à support@flexbet.com en précisant votre plateforme.",
-                          "To reset your access, contact your FlexBet administrator or email support@flexbet.com with your platform name."
+                          "Pour réinitialiser votre accès, contactez votre administrateur KoraIQ ou écrivez à support@koraiq.ai en précisant votre plateforme.",
+                          "To reset your access, contact your KoraIQ administrator or email support@koraiq.ai with your platform name."
                         )}
                       </span>
                     </div>
@@ -558,8 +558,8 @@ export default function LoginPage() {
                 </div>
               )}
 
-              {/* Bouton principal cramoisi FlexBet */}
-              <div className="pt-4">
+              {/* Bouton principal cramoisi */}
+              <div className="pt-12">
                 <button
                   type="submit"
                   disabled={submitting}

@@ -1,4 +1,4 @@
-# FlexBet Retention AI V2 — Plateforme Multi-Marques Anti-Churn & CRM IA
+# KoraIQ — Plateforme Multi-Marques Anti-Churn & CRM IA
 
 Plateforme décisionnelle bilingue (**Français / Anglais**) conçue pour analyser le risque de décrochage des joueurs, générer des plans d’action et SMS marketing assistés par IA, exploiter les matchs et cotes légales en direct, et automatiser l’envoi de rapports PDF / Excel par e-mail pour chaque enseigne du groupe (*Plateforme Bet 1*, etc.), sur un noyau unique isolé par `tenant_id`.
 
