@@ -102,6 +102,7 @@ export async function loginWithBrand(payload: {
   tenant_slug: string;
   email: string;
   password: string;
+  remember_me?: boolean;
 }): Promise<LoginResponse> {
   return apiRequest<LoginResponse>("/api/v1/auth/login", {
     method: "POST",

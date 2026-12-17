@@ -24,6 +24,7 @@ class Settings(BaseModel):
     migrations_dir: Path = PROJECT_ROOT / "migrations"
     secret_key: str = os.getenv("SECRET_KEY", "dev-secret-change-me-32-chars-minimum")
     token_ttl_minutes: int = int(os.getenv("TOKEN_TTL_MINUTES", "480"))
+    remember_me_ttl_minutes: int = int(os.getenv("REMEMBER_ME_TTL_MINUTES", "43200"))
     odds_api_key: str = os.getenv("ODDS_API_KEY", "").strip()
     gemini_api_key: str = os.getenv("GEMINI_API_KEY", "").strip()
     gemini_dev_model: str = os.getenv("GEMINI_DEV_MODEL", "gemini-3.5-flash-lite").strip()

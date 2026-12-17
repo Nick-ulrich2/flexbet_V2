@@ -68,11 +68,15 @@ export function AppShell({ tenant, user, token, children }: AppShellProps) {
     const nextTenant = availableTenants.find((t) => t.slug === nextSlug);
     const current = readSession();
     if (!nextTenant || !current) return;
-    saveSession({
-      token: current.token,
-      user: { ...current.user, tenant_slug: nextTenant.slug },
-      tenant: nextTenant,
-    });
+    saveSession(
+      {
+        token: current.token,
+        user: { ...current.user, tenant_slug: nextTenant.slug },
+        tenant: nextTenant,
+        rememberMe: current.rememberMe,
+      },
+      current.rememberMe
+    );
     window.location.reload();
   }
 

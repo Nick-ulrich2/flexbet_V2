@@ -4,9 +4,12 @@ from __future__ import annotations
 
 import asyncio
 import tempfile
+import time
 import unittest
 from pathlib import Path
 
+from app.core.config import get_settings
+from app.core.security import decode_access_token
 from app.db.database import init_database
 from app.main import create_app
 from app.services.auth_service import seed_default_users
@@ -134,6 +137,50 @@ class TestDay2Auth(unittest.TestCase):
 
             status_revoked, _ = asyncio.run(_asgi_request(asgi_app, "GET", "/api/v1/auth/me", extra_headers=headers))
             self.assertEqual(status_revoked, 401)
+
+    def test_remember_me_extends_token_lifetime(self) -> None:
+        with tempfile.TemporaryDirectory() as tmpdir:
+            asgi_app = self._setup_app(tmpdir)
+            settings = get_settings()
+
+            st_std, data_std = asyncio.run(
+                _asgi_request(
+                    asgi_app,
+                    "POST",
+                    "/api/v1/auth/login",
+                    body_dict={
+                        "tenant_slug": "plateforme-bet-1",
+                        "email": "manager@bet-platform-1.local",
+                        "password": "BetPlat1#2026",
+                        "remember_me": False,
+                    },
+                )
+            )
+            self.assertEqual(st_std, 200)
+            self.assertFalse(data_std["remember_me"])
+            self.assertEqual(data_std["expires_in_minutes"], settings.token_ttl_minutes)
+
+            st_rem, data_rem = asyncio.run(
+                _asgi_request(
+                    asgi_app,
+                    "POST",
+                    "/api/v1/auth/login",
+                    body_dict={
+                        "tenant_slug": "plateforme-bet-1",
+                        "email": "manager@bet-platform-1.local",
+                        "password": "BetPlat1#2026",
+                        "remember_me": True,
+                    },
+                )
+            )
+            self.assertEqual(st_rem, 200)
+            self.assertTrue(data_rem["remember_me"])
+            self.assertEqual(data_rem["expires_in_minutes"], settings.remember_me_ttl_minutes)
+
+            payload_std = decode_access_token(data_std["access_token"], settings.secret_key)
+            payload_rem = decode_access_token(data_rem["access_token"], settings.secret_key)
+            self.assertGreater(payload_rem["exp"] - payload_std["exp"], 20 * 24 * 3600)
+            self.assertGreater(payload_rem["exp"], int(time.time()) + 20 * 24 * 3600)
 
 
 if __name__ == "__main__":

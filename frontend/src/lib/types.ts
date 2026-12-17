@@ -23,6 +23,8 @@ export interface AuthUser {
 export interface LoginResponse {
   access_token: string;
   token_type: string;
+  expires_in_minutes?: number;
+  remember_me?: boolean;
   user: AuthUser;
 }
 

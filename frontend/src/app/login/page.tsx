@@ -30,6 +30,7 @@ export default function LoginPage() {
   const [platformOpen, setPlatformOpen] = useState<boolean>(false);
   const [email, setEmail] = useState<string>("");
   const [password, setPassword] = useState<string>("");
+  const [rememberMe, setRememberMe] = useState<boolean>(false);
   const [showPassword, setShowPassword] = useState<boolean>(false);
   const [showForgotHelp, setShowForgotHelp] = useState<boolean>(false);
 
@@ -180,6 +181,7 @@ export default function LoginPage() {
         tenant_slug: selectedSlug,
         email: email.trim(),
         password,
+        remember_me: rememberMe,
       });
 
       const fallbackTenant: Tenant = selectedTenant ?? {
@@ -196,11 +198,15 @@ export default function LoginPage() {
         is_active: true,
       };
 
-      saveSession({
-        token: auth.access_token,
-        user: auth.user,
-        tenant: fallbackTenant,
-      });
+      saveSession(
+        {
+          token: auth.access_token,
+          user: auth.user,
+          tenant: fallbackTenant,
+          rememberMe,
+        },
+        rememberMe
+      );
       router.push("/dashboard");
     } catch (err) {
       const msg =
@@ -421,23 +427,14 @@ export default function LoginPage() {
                 />
               </div>
 
-              {/* 3. Mot de passe avec bascule visibilité + lien Mot de passe oublié */}
+              {/* 3. Mot de passe avec bascule visibilité + Se souvenir de moi / Mot de passe oublié en dessous */}
               <div>
-                <div className="mb-1.5 flex items-center justify-between gap-2">
-                  <label
-                    htmlFor="login-password"
-                    className="text-xs font-semibold text-[#1F2937]"
-                  >
-                    Mot de passe
-                  </label>
-                  <button
-                    type="button"
-                    onClick={() => setShowForgotHelp((prev) => !prev)}
-                    className="text-[10px] font-medium text-[#B10036] underline focus:outline-none"
-                  >
-                    Mot de passe oublié ?
-                  </button>
-                </div>
+                <label
+                  htmlFor="login-password"
+                  className="mb-1.5 block text-xs font-semibold text-[#1F2937]"
+                >
+                  Mot de passe
+                </label>
 
                 <div className="relative">
                   <input
@@ -467,6 +464,27 @@ export default function LoginPage() {
                     ) : (
                       <Eye className="h-4 w-4" />
                     )}
+                  </button>
+                </div>
+
+                <div className="mt-2.5 flex items-center justify-between gap-2">
+                  <label className="inline-flex cursor-pointer items-center gap-2 text-xs text-[#374151] select-none">
+                    <input
+                      type="checkbox"
+                      checked={rememberMe}
+                      onChange={(e) => setRememberMe(e.target.checked)}
+                      disabled={submitting}
+                      className="h-4 w-4 cursor-pointer rounded border-[#D1D5DB] accent-[#B10036]"
+                    />
+                    <span>Se souvenir de moi</span>
+                  </label>
+
+                  <button
+                    type="button"
+                    onClick={() => setShowForgotHelp((prev) => !prev)}
+                    className="cursor-pointer text-xs font-medium text-[#B10036] hover:underline focus:outline-none"
+                  >
+                    Mot de passe oublié ?
                   </button>
                 </div>
 
@@ -509,7 +527,7 @@ export default function LoginPage() {
               )}
 
               {/* Bouton principal cramoisi FlexBet */}
-              <div className="pt-12">
+              <div className="pt-4">
                 <button
                   type="submit"
                   disabled={submitting}

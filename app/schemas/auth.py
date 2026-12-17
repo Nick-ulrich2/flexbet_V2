@@ -9,6 +9,7 @@ class LoginRequest(BaseModel):
     tenant_slug: str = Field(min_length=2, max_length=40)
     email: str = Field(min_length=5, max_length=120)
     password: str = Field(min_length=4, max_length=128)
+    remember_me: bool = False
 
     @field_validator("tenant_slug")
     @classmethod
@@ -39,4 +40,6 @@ class TokenResponse(BaseModel):
 
     access_token: str
     token_type: str = "bearer"
+    expires_in_minutes: int | None = None
+    remember_me: bool = False
     user: UserOut

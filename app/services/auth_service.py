@@ -169,15 +169,25 @@ def authenticate_user(
         raise AuthError("Accès refusé pour cette plateforme.", status_code=403)
 
     LOGIN_RATE_LIMITER.reset(rate_key)
+    effective_ttl = (
+        settings.remember_me_ttl_minutes
+        if login_req.remember_me
+        else settings.token_ttl_minutes
+    )
     access_token = create_access_token(
         user_id=user["id"],
         role=user["role"],
         tenant_id=tenant["id"],
         tenant_slug=tenant["slug"],
         secret_key=settings.secret_key,
-        expires_minutes=settings.token_ttl_minutes,
+        expires_minutes=effective_ttl,
     )
-    return TokenResponse(access_token=access_token, user=_row_to_user_out(user, tenant["slug"]))
+    return TokenResponse(
+        access_token=access_token,
+        expires_in_minutes=effective_ttl,
+        remember_me=login_req.remember_me,
+        user=_row_to_user_out(user, tenant["slug"]),
+    )
 
 
 def get_current_user_from_header(
