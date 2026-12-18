@@ -149,7 +149,7 @@ class LegalSportsFeedAdapter(BasePlatformScraper):
 
     def __init__(
         self,
-        tenant_slug: str = "primebet",
+        tenant_slug: str = "plateforme-bet-1",
         api_key: str | None = None,
         regions: str = "eu",
         timeout_s: float = 12.0,

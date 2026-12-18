@@ -213,7 +213,7 @@ def apply_migrations(db_target: str | Path, migrations_dir: Path | None = None) 
 
 
 def seed_default_tenants(db_target: str | Path) -> int:
-    """Insère les plateformes par défaut (Primebet, Wandabet) sans doublon ni syntaxe SQLite."""
+    """Insère les plateformes par défaut sans doublon ni syntaxe SQLite."""
     inserted = 0
     with get_connection(db_target) as conn:
         for t in DEFAULT_TENANTS:

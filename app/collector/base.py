@@ -80,7 +80,7 @@ class ScrapeBatch(BaseModel):
 
 
 class BasePlatformScraper(ABC):
-    """Classe mère : chaque marque (Primebet, Wandabet...) doit implémenter collect_all()."""
+    """Classe mère : chaque enseigne configurée doit implémenter collect_all()."""
 
     def __init__(self, tenant_slug: str) -> None:
         self.tenant_slug = tenant_slug
