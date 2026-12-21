@@ -1,5 +1,15 @@
 "use client";
 
+/**
+ * CONTEXTE DE LA PAGE `/login` (Écran de connexion) :
+ * - Ce que fait l'utilisateur : choisit sa plateforme, saisit e-mail + mot de passe
+ *   (avec option « Se souvenir de moi ») et entre dans son espace dédié.
+ * - Routes backend appelées :
+ *   - `GET /api/v1/tenants` (remplit la liste déroulante des plateformes).
+ *   - `POST /api/v1/auth/login` (vérifie les identifiants et renvoie le jeton JWT).
+ * - En cas d'erreur de chargement de la liste, vérifier que FastAPI tourne sur le port 8000.
+ */
+
 import Image from "next/image";
 import { useRouter } from "next/navigation";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";

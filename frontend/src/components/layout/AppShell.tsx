@@ -30,8 +30,14 @@ interface AppShellProps {
 }
 
 /**
- * Cadre clair : barre latérale blanche + zone principale (#FCFBFA).
- * La boîte de la plateforme est alignée verticalement avec les boutons de navigation.
+ * Cadre principal affiché autour de toutes les pages connectées (barre latérale + contenu).
+ *
+ * CONTEXTE DANS LE PROJET :
+ * - Qui utilise ce fichier ? `/dashboard`, `/matches`, `/campaigns`, `/emails` et `/platforms`.
+ * - Ce qu'il gère : la navigation, le sélecteur de langue FR/EN, le bouton de déconnexion
+ *   (appelle `POST /api/v1/auth/logout` puis vide la session) et le changement de plateforme
+ *   réservé à l'administrateur groupe (`group_admin`).
+ * - En cas de bug de menu ou de plateforme absente, vérifier `fetchTenants()` et `user.role`.
  */
 export function AppShell({ tenant, user, token, children }: AppShellProps) {
   const pathname = usePathname();

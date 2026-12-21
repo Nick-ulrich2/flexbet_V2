@@ -23,8 +23,13 @@ interface CampaignActionPlanTabsProps {
 }
 
 /**
- * Colonne droite de la page Campagnes : plan d'action IA découpé en 3 onglets lisibles
- * (Objectif & Matchs, Étapes équipe, Sécurité & Paiements).
+ * Colonne droite de la page `/campaigns` : plan d'action IA rangé en 3 onglets.
+ *
+ * CONTEXTE DANS LE PROJET :
+ * - Parent qui fournit les données : `frontend/src/app/campaigns/page.tsx`.
+ * - D'où vient le contenu ? Du champ `brief` enregistré en base SQL (`campaigns`) après
+ *   génération par Google Gemini (`app/services/strategy_service.py`).
+ * - Les 3 onglets : Objectif & Matchs, Étapes équipe (checklist CRM) et Sécurité & Paiements.
  */
 export function CampaignActionPlanTabs({
   campaign,

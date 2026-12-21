@@ -1,3 +1,16 @@
+/**
+ * Pont unique entre le frontend Next.js (port 3000) et le backend FastAPI (port 8000).
+ *
+ * CONTEXTE DANS LE PROJET :
+ * - Qui utilise ce fichier ? Toutes les pages (`login`, `dashboard`, `matches`,
+ *   `campaigns`, `emails`, `platforms`) et la barre latérale `AppShell.tsx`.
+ * - Pourquoi tout centraliser ici ? Pour ne jamais répéter `fetch(...)`, la gestion
+ *   des erreurs FastAPI ni l'URL de l'API dans chaque écran.
+ * - En cas d'erreur « Impossible de joindre le serveur API », quoi vérifier en premier ?
+ *   1. Que FastAPI tourne bien sur `http://127.0.0.1:8000` (ou `NEXT_PUBLIC_API_URL`).
+ *   2. Que ton adresse frontend est autorisée dans `CORS_ORIGINS` du `.env` backend.
+ */
+
 import type {
   ActiveSportsCatalogResponse,
   CampaignGenerateResponse,
@@ -33,36 +46,39 @@ interface FastApiValidationItem {
   msg?: string;
 }
 
-function extractErrorMessage(payload: unknown, fallback: string): string {
+function extractErrorMessage(payload: unknown, defaultErrorMessage: string): string {
   if (!payload || typeof payload !== "object") {
-    return fallback;
+    return defaultErrorMessage;
   }
-  const detail = (payload as { detail?: unknown }).detail;
-  if (typeof detail === "string" && detail.trim()) {
-    return detail;
+
+  const errorDetail = (payload as { detail?: unknown }).detail;
+  if (typeof errorDetail === "string" && errorDetail.trim()) {
+    return errorDetail;
   }
-  if (Array.isArray(detail) && detail.length > 0) {
-    const first = detail[0] as FastApiValidationItem;
-    if (first?.msg) {
-      return first.msg.replace(/^Value error,\s*/i, "");
+
+  if (Array.isArray(errorDetail) && errorDetail.length > 0) {
+    const firstValidationError = errorDetail[0] as FastApiValidationItem;
+    if (firstValidationError?.msg) {
+      return firstValidationError.msg.replace(/^Value error,\s*/i, "");
     }
   }
-  return fallback;
+
+  return defaultErrorMessage;
 }
 
-async function apiRequest<T>(path: string, init: RequestInit = {}): Promise<T> {
-  const headers = new Headers(init.headers);
+async function apiRequest<T>(path: string, requestOptions: RequestInit = {}): Promise<T> {
+  const headers = new Headers(requestOptions.headers);
   if (!headers.has("Accept")) {
     headers.set("Accept", "application/json");
   }
-  if (init.body && !headers.has("Content-Type")) {
+  if (requestOptions.body && !headers.has("Content-Type")) {
     headers.set("Content-Type", "application/json");
   }
 
   let response: Response;
   try {
     response = await fetch(`${API_BASE_URL}${path}`, {
-      ...init,
+      ...requestOptions,
       headers,
       cache: "no-store",
     });
@@ -73,22 +89,22 @@ async function apiRequest<T>(path: string, init: RequestInit = {}): Promise<T> {
     );
   }
 
-  let data: unknown = null;
+  let responseBody: unknown = null;
   const contentType = response.headers.get("content-type") || "";
   if (contentType.includes("application/json")) {
     try {
-      data = await response.json();
+      responseBody = await response.json();
     } catch {
-      data = null;
+      responseBody = null;
     }
   }
 
   if (!response.ok) {
-    const fallback = `Erreur serveur (${response.status}).`;
-    throw new ApiError(extractErrorMessage(data, fallback), response.status);
+    const defaultErrorMessage = `Erreur serveur (${response.status}).`;
+    throw new ApiError(extractErrorMessage(responseBody, defaultErrorMessage), response.status);
   }
 
-  return data as T;
+  return responseBody as T;
 }
 
 export async function fetchTenants(): Promise<Tenant[]> {

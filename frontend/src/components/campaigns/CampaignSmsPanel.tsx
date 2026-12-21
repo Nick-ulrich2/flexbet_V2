@@ -25,7 +25,13 @@ interface CampaignSmsPanelProps {
 }
 
 /**
- * Colonne gauche de la page Campagnes : aperçu mobile en direct + édition et copie du SMS.
+ * Colonne gauche de la page `/campaigns` : aperçu téléphone + édition du SMS.
+ *
+ * CONTEXTE DANS LE PROJET :
+ * - Parent qui fournit les données : `frontend/src/app/campaigns/page.tsx`.
+ * - Ce que ça permet : relire le SMS généré par Gemini dans un aperçu mobile réaliste,
+ *   modifier le texte, enregistrer (`PATCH /campaigns/{id}/sms`) puis le copier.
+ * - Le badge `X / 160 car. · N SMS` aide le marketeur à éviter de payer plusieurs SMS.
  */
 export function CampaignSmsPanel({
   brandName,

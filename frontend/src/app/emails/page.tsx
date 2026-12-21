@@ -1,5 +1,16 @@
 "use client";
 
+/**
+ * CONTEXTE DE LA PAGE `/emails` (Rapports automatiques par e-mail) :
+ * - Ce que fait le manager : inscrit les destinataires qui doivent recevoir les PDF
+ *   et Excel (quotidien / hebdomadaire / mensuel), ou lance un envoi immédiat.
+ * - Routes backend appelées :
+ *   - `GET/POST/DELETE /workspace/{slug}/email-schedules`
+ *   - `POST /workspace/{slug}/email-schedules/send-now`
+ *   - `GET /workspace/{slug}/email-schedules/eml/{filename}` (aperçu local si SMTP vide).
+ * - Si les mails partent en mode `.eml` local, renseigner les variables `SMTP_*` dans `.env`.
+ */
+
 import { useRouter } from "next/navigation";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import {

@@ -27,6 +27,15 @@ export interface LiveIdea {
   promoEn: string;
 }
 
+/**
+ * Formulaire guidé en 3 étapes affiché dans l'onglet « Nouvelle campagne » de `/campaigns`.
+ *
+ * CONTEXTE DANS LE PROJET :
+ * - Parent qui gère l'envoi API : `frontend/src/app/campaigns/page.tsx`.
+ * - Route appelée à la soumission : `POST /api/v1/workspace/{slug}/campaigns/generate`.
+ * - Les 3 étapes : (1) public et niveau d'urgence, (2) choix du match ou du Direct
+ *   The Odds API avec idées prêtes à cliquer, (3) langue de rédaction FR/EN et offre.
+ */
 // Idées prêtes à cliquer pour exploiter les matchs en direct sans repartir de zéro.
 export const LIVE_MARKETING_IDEAS: LiveIdea[] = [
   {

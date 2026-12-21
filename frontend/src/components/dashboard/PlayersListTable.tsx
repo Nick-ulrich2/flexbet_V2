@@ -49,8 +49,13 @@ interface PlayersListTableProps {
 }
 
 /**
- * Tableau interactif des joueurs : recherche, filtre par profil, 4 onglets de risque,
- * export CSV filtré et pagination.
+ * Tableau interactif des joueurs sur la page `/dashboard`.
+ *
+ * CONTEXTE DANS LE PROJET :
+ * - Parent qui fournit les données : `frontend/src/app/dashboard/page.tsx`.
+ * - Fonctions clés : recherche par ID/motif, filtre par profil joueur (qui met à jour
+ *   les 4 compteurs d'onglets), export CSV exact de la liste filtrée et pagination.
+ * - En cas de tableau vide, vérifier les filtres actifs ou relancer « Recalculer les risques ».
  */
 export function PlayersListTable({
   category,

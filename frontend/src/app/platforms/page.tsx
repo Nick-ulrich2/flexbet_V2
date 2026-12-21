@@ -1,5 +1,15 @@
 "use client";
 
+/**
+ * CONTEXTE DE LA PAGE `/platforms` (Admin Groupe uniquement) :
+ * - Ce que fait l'administrateur : crée une nouvelle plateforme en une seule fois
+ *   (infos marque, compte manager, import CSV initial, entraînement ML, règle e-mail
+ *   et première synchro matchs) avec suivi d'avancement étape par étape.
+ * - Routes backend appelées : `POST /api/v1/tenants`, puis `/players/import`,
+ *   `/churn/train`, `/email-schedules` et `/scrape`.
+ * - Si l'accès est bloqué, vérifier que l'utilisateur connecté a le rôle `group_admin`.
+ */
+
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useEffect, useState } from "react";

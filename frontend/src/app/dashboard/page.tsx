@@ -1,5 +1,17 @@
 "use client";
 
+/**
+ * CONTEXTE DE LA PAGE `/dashboard` (Tableau de bord Anti-Churn) :
+ * - Ce que fait le manager : importe un fichier CSV joueurs, relance le calcul ML,
+ *   consulte les 4 catégories (réguliers, à surveiller, urgents, bloqués RG) et
+ *   télécharge la liste filtrée en CSV.
+ * - Routes backend appelées :
+ *   - `GET /workspace/{slug}/context` et `GET /workspace/{slug}/churn/summary`
+ *   - `GET /workspace/{slug}/churn/targets` et `/targets/export`
+ *   - `POST /workspace/{slug}/players/import` et `POST /workspace/{slug}/churn/train`
+ * - En cas de chiffres vides, importer un CSV puis cliquer sur « Recalculer les risques ».
+ */
+
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
@@ -50,6 +62,29 @@ interface DashboardCachePayload {
 }
 
 const PAGE_SIZE = 15;
+
+// Traduit l'onglet choisi à l'écran en filtres clairs pour le backend (évite les ternaires imbriqués).
+function buildTargetQueryParams(
+  category: ListCategory,
+  persona: string,
+  search: string
+) {
+  const sharedFilters = {
+    persona: persona || undefined,
+    search: search || undefined,
+  };
+
+  if (category === "never_contact") {
+    return { excludeRg: false, onlyRg: true, ...sharedFilters };
+  }
+  if (category === "urgent") {
+    return { excludeRg: true, onlyRg: false, riskLevel: "Critique", ...sharedFilters };
+  }
+  if (category === "regular") {
+    return { excludeRg: true, onlyRg: false, riskLevel: "Faible", ...sharedFilters };
+  }
+  return { excludeRg: true, onlyRg: false, riskLevel: "Modéré", ...sharedFilters };
+}
 
 export default function DashboardPage() {
   const router = useRouter();
@@ -110,47 +145,13 @@ export default function DashboardPage() {
       token: string,
       opts: { cat: ListCategory; persona: string; search: string; offset: number }
     ) => {
-      const params =
-        opts.cat === "never_contact"
-          ? {
-              excludeRg: false,
-              onlyRg: true,
-              persona: opts.persona || undefined,
-              search: opts.search || undefined,
-              limit: PAGE_SIZE,
-              offset: opts.offset,
-            }
-          : opts.cat === "urgent"
-            ? {
-                excludeRg: true,
-                onlyRg: false,
-                riskLevel: "Critique",
-                persona: opts.persona || undefined,
-                search: opts.search || undefined,
-                limit: PAGE_SIZE,
-                offset: opts.offset,
-              }
-            : opts.cat === "regular"
-              ? {
-                  excludeRg: true,
-                  onlyRg: false,
-                  riskLevel: "Faible",
-                  persona: opts.persona || undefined,
-                  search: opts.search || undefined,
-                  limit: PAGE_SIZE,
-                  offset: opts.offset,
-                }
-              : {
-                  excludeRg: true,
-                  onlyRg: false,
-                  riskLevel: "Modéré",
-                  persona: opts.persona || undefined,
-                  search: opts.search || undefined,
-                  limit: PAGE_SIZE,
-                  offset: opts.offset,
-                };
+      const queryParams = {
+        ...buildTargetQueryParams(opts.cat, opts.persona, opts.search),
+        limit: PAGE_SIZE,
+        offset: opts.offset,
+      };
 
-      const res = await fetchChurnTargets(slug, token, params);
+      const res = await fetchChurnTargets(slug, token, queryParams);
       setTargets(res.targets);
       setTotalMatching(res.total_matching);
 
@@ -304,37 +305,11 @@ export default function DashboardPage() {
     setDownloadingCsv(true);
     setFeedback(null);
     try {
-      const exportParams =
-        category === "never_contact"
-          ? {
-              excludeRg: false,
-              onlyRg: true,
-              persona: selectedPersona || undefined,
-              search: activeSearch || undefined,
-            }
-          : category === "urgent"
-            ? {
-                excludeRg: true,
-                onlyRg: false,
-                riskLevel: "Critique",
-                persona: selectedPersona || undefined,
-                search: activeSearch || undefined,
-              }
-            : category === "regular"
-              ? {
-                  excludeRg: true,
-                  onlyRg: false,
-                  riskLevel: "Faible",
-                  persona: selectedPersona || undefined,
-                  search: activeSearch || undefined,
-                }
-              : {
-                  excludeRg: true,
-                  onlyRg: false,
-                  riskLevel: "Modéré",
-                  persona: selectedPersona || undefined,
-                  search: activeSearch || undefined,
-                };
+      const exportParams = buildTargetQueryParams(
+        category,
+        selectedPersona,
+        activeSearch
+      );
       const filename = await downloadTargetsCsv(
         session.tenant.slug,
         session.token,

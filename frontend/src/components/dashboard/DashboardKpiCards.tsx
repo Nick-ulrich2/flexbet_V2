@@ -20,8 +20,14 @@ interface DashboardKpiCardsProps {
 }
 
 /**
- * Les 4 cartes de synthèse cliquables en haut du tableau de bord.
- * Chaque carte affiche un groupe de joueurs et permet d'ouvrir sa liste détaillée.
+ * Les 4 cartes de synthèse cliquables en haut du tableau de bord (`/dashboard`).
+ *
+ * CONTEXTE DANS LE PROJET :
+ * - Parent qui fournit les données : `frontend/src/app/dashboard/page.tsx`.
+ * - D'où viennent les chiffres ? De `GET /api/v1/workspace/{slug}/churn/summary` et
+ *   des compteurs renvoyés par `GET /api/v1/workspace/{slug}/churn/targets`.
+ * - Effet du clic : change la catégorie active dans le tableau juste en dessous
+ *   (`regular`, `moderate`, `urgent` ou `never_contact`).
  */
 export function DashboardKpiCards({
   totalPlayers,

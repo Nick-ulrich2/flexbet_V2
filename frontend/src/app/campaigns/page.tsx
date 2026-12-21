@@ -1,5 +1,17 @@
 "use client";
 
+/**
+ * CONTEXTE DE LA PAGE `/campaigns` (Campagnes IA Gemini, SMS, PDF & Excel) :
+ * - Ce que fait le marketeur : génère un plan d'action complet en FR ou EN, relit
+ *   et ajuste le SMS dans l'aperçu téléphone, puis télécharge le PDF et l'Excel.
+ * - Routes backend appelées :
+ *   - `GET /workspace/{slug}/campaigns` (historique des campagnes).
+ *   - `POST /workspace/{slug}/campaigns/generate` (lancement Gemini + exports).
+ *   - `PATCH /workspace/{slug}/campaigns/{id}/sms` (sauvegarde du SMS édité).
+ *   - `GET /workspace/{slug}/campaigns/{id}/pdf` et `/excel`.
+ * - En cas d'échec de génération, vérifier `GEMINI_API_KEY` dans `.env` côté backend.
+ */
+
 import { useRouter } from "next/navigation";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import {

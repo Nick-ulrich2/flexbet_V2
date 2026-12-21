@@ -1,5 +1,16 @@
 "use client";
 
+/**
+ * CONTEXTE DE LA PAGE `/matches` (Matchs, Scores & Cotes via The Odds API) :
+ * - Ce que fait l'utilisateur : filtre les matchs en direct / à venir / terminés,
+ *   recherche une équipe ou une ligue, et synchronise les cotes officielles.
+ * - Routes backend appelées :
+ *   - `GET /workspace/{slug}/market` (matchs, scores et cotes 1 / X / 2).
+ *   - `GET /workspace/{slug}/market/sports` (compétitions actives en cache 20 min).
+ *   - `POST /workspace/{slug}/scrape` (bouton « Tout synchroniser » / « Actualiser le direct »).
+ * - En cas d'absence de nouveaux matchs, vérifier `ODDS_API_KEY` et les crédits API.
+ */
+
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useCallback, useEffect, useMemo, useState } from "react";
