@@ -33,12 +33,18 @@ services:
     command: uvicorn app.main:app --host 0.0.0.0 --port 8000 --workers 2
     ports:
       - "8000:8000"
+    env_file:
+      - path: .env
+        required: false
     environment:
       APP_ENV: production
       ENABLE_SCHEDULER: "false"
       SECRET_KEY: ${SECRET_KEY:-replace-with-secure-64-hex-chars-in-production}
       DATABASE_URL: postgresql+psycopg://betting:${POSTGRES_PASSWORD:-change_me_in_prod}@postgres:5432/betting_v2
       REDIS_URL: redis://redis:6379/0
+    volumes:
+      - app_data:/app/data
+      - app_models:/app/models
     depends_on:
       postgres:
         condition: service_healthy
@@ -49,11 +55,17 @@ services:
     build: .
     container_name: koraiq_scheduler
     command: python scripts/run_scheduler.py
+    env_file:
+      - path: .env
+        required: false
     environment:
       APP_ENV: production
       SECRET_KEY: ${SECRET_KEY:-replace-with-secure-64-hex-chars-in-production}
       DATABASE_URL: postgresql+psycopg://betting:${POSTGRES_PASSWORD:-change_me_in_prod}@postgres:5432/betting_v2
       REDIS_URL: redis://redis:6379/0
+    volumes:
+      - app_data:/app/data
+      - app_models:/app/models
     depends_on:
       postgres:
         condition: service_healthy
@@ -62,3 +74,5 @@ services:
 
 volumes:
   pgdata:
+  app_data:
+  app_models:

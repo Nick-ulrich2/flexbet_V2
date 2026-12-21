@@ -20,6 +20,7 @@ from sklearn.metrics import (
     recall_score,
     roc_auc_score,
 )
+from sklearn.model_selection import StratifiedKFold, cross_val_predict
 from sklearn.pipeline import Pipeline
 
 from app.ml.preprocessing import CHURN_FEATURES, build_churn_preprocessor
@@ -101,37 +102,54 @@ def benchmark_and_select_champion(
     x_train: pd.DataFrame,
     y_train: np.ndarray,
     x_test: pd.DataFrame,
-    y_test: np.ndarray,
+    y_test: pd.DataFrame | np.ndarray,
     random_state: int = 42,
 ) -> tuple[str, dict[str, dict[str, Any]], dict[str, float]]:
-    """Entraîne les 3 candidats, calcule leurs notes et explique les variables les plus influentes."""
+    """Sélectionne le champion et son seuil par validation croisée sur train, puis évalue sur test vierge."""
     candidates = build_candidate_models(random_state=random_state)
+    min_class = int(min((y_train == 0).sum(), (y_train == 1).sum()))
+    n_splits = max(2, min(5, min_class))
+    cv = StratifiedKFold(n_splits=n_splits, shuffle=True, random_state=random_state)
+
     benchmark: dict[str, dict[str, Any]] = {}
     best_name = ""
-    best_auc = -1.0
+    best_cv_auc = -1.0
     best_eval_pipe: Pipeline | None = None
 
     for name, pipe in candidates.items():
+        # Sélection du modèle et du seuil uniquement sur prédictions hors-pli (OOF) de train.
+        oof_probs = cross_val_predict(
+            pipe,
+            x_train,
+            y_train,
+            cv=cv,
+            method="predict_proba",
+            n_jobs=1,
+        )[:, 1]
+        auc_cv = float(roc_auc_score(y_train, oof_probs))
+
+        best_thr, best_f1_thr = 0.5, -1.0
+        for thr in (0.45, 0.50, 0.55, 0.60, 0.65, 0.70):
+            cand_preds = (oof_probs >= thr).astype(int)
+            cand_f1 = float(f1_score(y_train, cand_preds, zero_division=0))
+            if cand_f1 > best_f1_thr:
+                best_f1_thr = cand_f1
+                best_thr = thr
+
+        # Évaluation finale unique sur le jeu de test jamais vu pendant la sélection.
         pipe.fit(x_train, y_train)
         train_probs = pipe.predict_proba(x_train)[:, 1]
         test_probs = pipe.predict_proba(x_test)[:, 1]
         test_preds = (test_probs >= 0.5).astype(int)
+        test_preds_cal = (test_probs >= best_thr).astype(int)
 
         auc_test = float(roc_auc_score(y_test, test_probs))
         auc_train = float(roc_auc_score(y_train, train_probs))
-
-        # On cherche le seuil de décision qui donne le meilleur compromis Précision / Rappel (F1).
-        best_thr, best_f1_thr, prec_thr, rec_thr = 0.5, 0.0, 0.0, 0.0
-        for thr in (0.45, 0.50, 0.55, 0.60, 0.65, 0.70):
-            cand_preds = (test_probs >= thr).astype(int)
-            cand_f1 = float(f1_score(y_test, cand_preds, zero_division=0))
-            if cand_f1 >= best_f1_thr:
-                best_f1_thr = cand_f1
-                best_thr = thr
-                prec_thr = float(precision_score(y_test, cand_preds, zero_division=0))
-                rec_thr = float(recall_score(y_test, cand_preds, zero_division=0))
+        prec_thr = float(precision_score(y_test, test_preds_cal, zero_division=0))
+        rec_thr = float(recall_score(y_test, test_preds_cal, zero_division=0))
 
         benchmark[name] = {
+            "cv_roc_auc": round(auc_cv, 4),
             "train_roc_auc": round(auc_train, 4),
             "test_roc_auc": round(auc_test, 4),
             # Écart Train-Test : s'il est trop grand, le modèle apprend par cœur.
@@ -145,8 +163,8 @@ def benchmark_and_select_champion(
             "recall_at_calibrated": round(rec_thr, 4),
             "top_20pct_lift": compute_top_decile_lift(y_test, test_probs, top_frac=0.2),
         }
-        if auc_test > best_auc:
-            best_auc = auc_test
+        if auc_cv > best_cv_auc:
+            best_cv_auc = auc_cv
             best_name = name
             best_eval_pipe = pipe
 

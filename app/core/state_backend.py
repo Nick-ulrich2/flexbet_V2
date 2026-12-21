@@ -136,10 +136,10 @@ class DistributedRateLimiter:
         if self._redis is not None:
             try:
                 rkey = f"ratelimit:{key}"
-                pipe = self._redis.pipeline()
-                pipe.incr(rkey)
-                pipe.expire(rkey, self.window_seconds)
-                pipe.execute()
+                count = int(self._redis.incr(rkey))
+                # Fenêtre fixe : on ne pose le TTL qu'au 1er échec pour éviter un blocage infini.
+                if count == 1:
+                    self._redis.expire(rkey, self.window_seconds)
                 return
             except Exception:
                 pass

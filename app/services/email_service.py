@@ -335,24 +335,42 @@ def send_tenant_campaign_email(
 
     cmp_dict = dict(cmp_row)
     deliveries: list[dict[str, Any]] = []
+    errors: list[dict[str, str]] = []
     with get_connection(db_target) as conn:
         for t in targets:
-            res = _deliver_single_recipient(
-                tenant=tenant,
-                cmp_row=cmp_dict,
-                recipient_email=t["recipient_email"],
-                include_pdf=t["include_pdf"],
-                include_excel=t["include_excel"],
-                cfg=cfg,
-                exports_root=exports_root,
-            )
+            try:
+                res = _deliver_single_recipient(
+                    tenant=tenant,
+                    cmp_row=cmp_dict,
+                    recipient_email=t["recipient_email"],
+                    include_pdf=t["include_pdf"],
+                    include_excel=t["include_excel"],
+                    cfg=cfg,
+                    exports_root=exports_root,
+                )
+            except Exception as exc:
+                logger.warning(
+                    "Échec d'envoi e-mail (%s → %s) : %s",
+                    clean_slug,
+                    t["recipient_email"],
+                    exc,
+                )
+                errors.append({"recipient_email": t["recipient_email"], "error": str(exc)})
+                continue
             deliveries.append(res)
             if t["schedule_id"] is not None:
                 conn.execute(
                     "UPDATE email_schedules SET last_sent_at_utc = ? WHERE id = ?",
                     (res["sent_at_utc"], t["schedule_id"]),
                 )
-        conn.commit()
+                # Commit individuel : un échec sur le destinataire suivant ne provoquera pas de doublon.
+                conn.commit()
+
+    if not deliveries:
+        raise CollectorError(
+            f"Échec d'envoi pour tous les destinataires ({len(errors)}).",
+            status_code=502,
+        )
 
     first = deliveries[0]
     return {
@@ -360,6 +378,8 @@ def send_tenant_campaign_email(
         "brand_name": tenant["name"],
         "campaign_id": cmp_dict["id"],
         "sent_count": len(deliveries),
+        "failed_count": len(errors),
+        "errors": errors,
         "deliveries": deliveries,
         "recipient_email": first["recipient_email"],
         "status": first["status"],

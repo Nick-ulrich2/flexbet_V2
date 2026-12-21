@@ -26,6 +26,10 @@ def build_auth_router(rt: AppRuntime) -> APIRouter:
     def auth_login(login_req: LoginRequest, request: Request) -> dict[str, Any]:
         """Connecte l'utilisateur sur la marque choisie et renvoie un jeton JWT."""
         client_host = request.client.host if request.client else "local"
+        if rt.settings.trusted_proxy:
+            forwarded = (request.headers.get("x-forwarded-for") or "").split(",")[0].strip()
+            if forwarded:
+                client_host = forwarded
         token_resp = authenticate_user(rt.active_db_url, login_req, rt.settings, client_key=client_host)
         return token_resp.model_dump()
 

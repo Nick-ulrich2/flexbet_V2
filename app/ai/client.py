@@ -34,7 +34,10 @@ def generate_structured_output(
     if not cfg.gemini_api_key:
         raise RuntimeError("GEMINI_API_KEY manquante dans .env.")
 
-    client = genai.Client(api_key=cfg.gemini_api_key)
+    client = genai.Client(
+        api_key=cfg.gemini_api_key,
+        http_options=types.HttpOptions(timeout=cfg.gemini_timeout_ms),
+    )
 
     # Ordre des modèles essayés : rapide en dev, modèles plus riches d'abord en prod.
     raw_candidates = (
@@ -44,8 +47,8 @@ def generate_structured_output(
     )
     # Filet de sécurité final si les modèles configurés dans .env sont temporairement indisponibles.
     raw_candidates.extend(["gemini-2.5-flash", "gemini-2.5-flash-lite"])
-    # On retire les doublons tout en gardant l'ordre de priorité.
-    candidates = list(dict.fromkeys(m for m in raw_candidates if m))
+    # On retire les doublons tout en gardant l'ordre de priorité, puis on borne à 3 modèles max.
+    candidates = list(dict.fromkeys(m for m in raw_candidates if m))[:3]
 
     # Basse température (0.2) = réponses factuelles et régulières, moins d'inventions.
     gen_config = types.GenerateContentConfig(

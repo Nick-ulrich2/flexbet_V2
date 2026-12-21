@@ -64,7 +64,7 @@ def create_app(
         db_target = init_database(active_db_url)
         if settings.app_env != "production":
             seed_default_users(db_target)
-        recover_interrupted_jobs(db_target)
+        recover_interrupted_jobs(db_target, stale_minutes=15 if settings.app_env == "production" else None)
         scheduler_task = asyncio.create_task(_email_scheduler_loop()) if should_run_scheduler else None
         try:
             yield

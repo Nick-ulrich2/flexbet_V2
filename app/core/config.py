@@ -15,7 +15,7 @@ load_dotenv(PROJECT_ROOT / ".env")
 class Settings(BaseModel):
     """Configuration applicative isolée du moteur SQL (SQLite dev / PostgreSQL-Supabase prod)."""
 
-    app_name: str = "Betting AI Analytics V2 API"
+    app_name: str = "KoraIQ API"
     app_env: str = os.getenv("APP_ENV", "development")
     database_url: str = os.getenv(
         "DATABASE_URL",
@@ -27,12 +27,13 @@ class Settings(BaseModel):
     remember_me_ttl_minutes: int = int(os.getenv("REMEMBER_ME_TTL_MINUTES", "43200"))
     odds_api_key: str = os.getenv("ODDS_API_KEY", "").strip()
     gemini_api_key: str = os.getenv("GEMINI_API_KEY", "").strip()
-    gemini_dev_model: str = os.getenv("GEMINI_DEV_MODEL", "gemini-3.5-flash-lite").strip()
+    gemini_dev_model: str = os.getenv("GEMINI_DEV_MODEL", "gemini-2.5-flash").strip()
     gemini_prod_models: list[str] = [
         m.strip()
-        for m in os.getenv("GEMINI_PROD_MODELS", "gemini-3.5-flash-lite").split(",")
+        for m in os.getenv("GEMINI_PROD_MODELS", "gemini-2.5-flash,gemini-2.5-flash-lite").split(",")
         if m.strip()
     ]
+    gemini_timeout_ms: int = int(os.getenv("GEMINI_TIMEOUT_MS", "25000") or "25000")
     smtp_host: str = os.getenv("SMTP_HOST", "").strip()
     smtp_port: int = int(os.getenv("SMTP_PORT", "587") or "587")
     smtp_user: str = os.getenv("SMTP_USER", "").strip()
@@ -43,6 +44,11 @@ class Settings(BaseModel):
         "0",
         "false",
         "no",
+    }
+    trusted_proxy: bool = os.getenv("TRUSTED_PROXY", "false").strip().lower() in {
+        "1",
+        "true",
+        "yes",
     }
     cors_origins: list[str] = [
         origin.strip()
