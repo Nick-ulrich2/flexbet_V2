@@ -3,30 +3,27 @@
 import { useRouter } from "next/navigation";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import {
-  AlertTriangle,
-  Check,
-  Copy,
   FileSpreadsheet,
   FileText,
-  Languages,
   Loader2,
   MessageSquare,
   Plus,
-  Radio,
-  RefreshCw,
-  Save,
-  Search,
   ShieldCheck,
-  Smartphone,
   Sparkles,
-  Target,
-  TrendingUp,
-  Trophy,
   Users,
-  Wallet,
-  Zap,
 } from "lucide-react";
 
+import {
+  CampaignActionPlanTabs,
+  type PlanTab,
+} from "@/components/campaigns/CampaignActionPlanTabs";
+import { CampaignSmsPanel } from "@/components/campaigns/CampaignSmsPanel";
+import {
+  LIVE_MARKETING_IDEAS,
+  NewCampaignForm,
+  type LiveIdea,
+  type MatchMode,
+} from "@/components/campaigns/NewCampaignForm";
 import { AppShell } from "@/components/layout/AppShell";
 import {
   ApiError,
@@ -58,57 +55,8 @@ interface CampaignMatchesCachePayload {
 }
 
 type PageTab = "campaigns" | "new";
-type PlanTab = "strategy" | "team" | "security";
-type MatchMode = "auto" | "live" | "pick";
 
-interface LiveIdea {
-  id: string;
-  titleFr: string;
-  titleEn: string;
-  descFr: string;
-  descEn: string;
-  leverFr: string;
-  leverEn: string;
-  promoFr: string;
-  promoEn: string;
-}
-
-const LIVE_MARKETING_IDEAS: LiveIdea[] = [
-  {
-    id: "live-flash",
-    titleFr: "Pari Flash Live (cotes en direct)",
-    titleEn: "Live Flash Bet (in-play odds)",
-    descFr: "Captez l'émotion du direct avec une mise rapide avant la fin de la mi-temps.",
-    descEn: "Capture live excitement with a fast stake before half-time.",
-    leverFr: "Pari Flash Live sur les cotes en direct (+10 % gains ou mise offerte)",
-    leverEn: "In-play Live Flash bet on live odds (+10% winnings or free stake)",
-    promoFr: "Bonus Live 100% jusqu'à 5 $ sur le match en cours",
-    promoEn: "100% Live Bonus up to $5 on the ongoing match",
-  },
-  {
-    id: "live-urgency",
-    titleFr: "Urgence fin de match (2e mi-temps)",
-    titleEn: "End-of-match urgency (2nd half)",
-    descFr: "Jouez sur le suspense des dernières minutes pour réactiver les joueurs hésitants.",
-    descEn: "Leverage final-minute suspense to reactivate hesitant players.",
-    leverFr: "Action urgence 2e mi-temps : score serré à saisir maintenant",
-    leverEn: "2nd half urgency play: tight score to bet on right now",
-    promoFr: "Cashback Live 25 % si le pari fin de match perd",
-    promoEn: "25% Live Cashback if your late-match bet loses",
-  },
-  {
-    id: "live-vip",
-    titleFr: "Cash-Out & Bonus dépôt instantané",
-    titleEn: "Cash-Out & Instant Deposit Bonus",
-    descFr: "Rassurez les joueurs sensibles aux paiements avec un dépôt mobile fluide.",
-    descEn: "Reassure payment-sensitive players with frictionless mobile deposit.",
-    leverFr: "Dépôt Mobile Money instantané + suivi Cash-Out en direct",
-    leverEn: "Instant Mobile Money deposit + live Cash-Out control",
-    promoFr: "Frais dépôt offerts + ticket Live sécurisé",
-    promoEn: "Zero deposit fees + protected Live bet ticket",
-  },
-];
-
+// Calcule le nombre de SMS facturés selon la longueur standard GSM-7.
 function computeSmsSegments(text: string): number {
   const len = text.length;
   if (len === 0) return 0;
@@ -117,20 +65,9 @@ function computeSmsSegments(text: string): number {
   return Math.ceil(len / 153);
 }
 
-function getLiveElapsed(match: MarketMatch, nowMs: number | null): number | null {
-  if (match.match_status !== "live") return null;
-  if (nowMs !== null && match.kickoff_at_utc) {
-    const kickoff = Date.parse(match.kickoff_at_utc);
-    if (!Number.isNaN(kickoff) && kickoff <= nowMs) {
-      return Math.max(1, Math.floor((nowMs - kickoff) / 60000));
-    }
-  }
-  return typeof match.elapsed_minutes_est === "number" ? match.elapsed_minutes_est : null;
-}
-
 export default function CampaignsPage() {
   const router = useRouter();
-  const { lang, isEn, locale, t } = useLanguage();
+  const { lang, locale, t } = useLanguage();
 
   const [session, setSession] = useState<StoredSession | null>(null);
   const [campaigns, setCampaigns] = useState<CampaignItem[]>([]);
@@ -820,349 +757,25 @@ export default function CampaignsPage() {
 
                 {/* 2. GRILLE 2 COLONNES : GAUCHE = ESPACE SMS, DROITE = PLAN D'ACTION (3 ONGLETS) */}
                 <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
-                  {/* COLONNE GAUCHE : ESPACE SMS + APERÇU TÉLÉPHONE */}
-                  <section className="lg:col-span-5 rounded-2xl border border-slate-200 bg-white p-5 shadow-sm space-y-4">
-                    <div className="flex items-center justify-between gap-2">
-                      <div className="flex items-center gap-2">
-                        <span className="inline-flex h-8 w-8 items-center justify-center rounded-lg bg-rose-50 text-[#DC2626]">
-                          <Smartphone className="h-4 w-4" />
-                        </span>
-                        <div>
-                          <h3 className="text-sm font-bold text-slate-900">
-                            {t("Espace SMS prêt à envoyer", "Ready-to-send SMS Space")}
-                          </h3>
-                          <p className="text-[11px] text-slate-500">
-                            {t(
-                              "Aperçu direct + édition avant copie",
-                              "Live mobile preview + edit before copy"
-                            )}
-                          </p>
-                        </div>
-                      </div>
-                      <span
-                        className={`rounded-full px-2.5 py-0.5 text-[11px] font-semibold ${
-                          smsSegments <= 1
-                            ? "bg-emerald-50 text-emerald-700"
-                            : "bg-amber-50 text-amber-800"
-                        }`}
-                      >
-                        {smsCharCount} / 160 car. · {smsSegments} SMS
-                      </span>
-                    </div>
+                  <CampaignSmsPanel
+                    brandName={session.tenant.name}
+                    smsDraft={smsDraft}
+                    smsCharCount={smsCharCount}
+                    smsSegments={smsSegments}
+                    hasPromoTag={hasPromoTag}
+                    savingSms={savingSms}
+                    copiedSms={copiedSms}
+                    onChangeSms={setSmsDraft}
+                    onSaveSms={() => void handleSaveSms()}
+                    onCopySms={() => void handleCopySms()}
+                  />
 
-                    {/* Aperçu réaliste téléphone mobile */}
-                    <div className="rounded-2xl border border-slate-200 bg-slate-100/80 overflow-hidden">
-                      <div className="bg-slate-900 px-3.5 py-2 flex items-center justify-between text-white">
-                        <div className="flex items-center gap-2">
-                          <span className="h-2 w-2 rounded-full bg-emerald-400" />
-                          <span className="text-xs font-semibold tracking-wide">
-                            {session.tenant.name}
-                          </span>
-                        </div>
-                        <span className="text-[10px] text-slate-400">
-                          {t("Aperçu mobile", "Mobile preview")}
-                        </span>
-                      </div>
-                      <div className="p-3.5">
-                        <div className="rounded-2xl rounded-tl-sm bg-white border border-slate-200 px-3.5 py-3 shadow-xs">
-                          <p className="text-xs sm:text-[13px] text-slate-800 whitespace-pre-wrap leading-relaxed">
-                            {smsDraft || t("(SMS vide)", "(Empty SMS)")}
-                          </p>
-                        </div>
-                      </div>
-                    </div>
-
-                    {hasPromoTag && (
-                      <div className="rounded-xl border border-amber-200 bg-amber-50 px-3.5 py-2.5 text-xs text-amber-900 flex items-start gap-2">
-                        <AlertTriangle className="h-4 w-4 text-amber-600 shrink-0 mt-0.5" />
-                        <span>
-                          {t(
-                            "Pensez à remplacer la balise promo entre crochets par votre offre active avant envoi.",
-                            "Remember to replace the bracketed promo placeholder with your active offer before sending."
-                          )}
-                        </span>
-                      </div>
-                    )}
-
-                    {/* Zone d'édition */}
-                    <div>
-                      <label
-                        htmlFor="sms-editor"
-                        className="block text-xs font-semibold text-slate-700 mb-1.5"
-                      >
-                        {t(
-                          "Modifier le texte du SMS",
-                          "Edit SMS message text"
-                        )}
-                      </label>
-                      <textarea
-                        id="sms-editor"
-                        rows={4}
-                        value={smsDraft}
-                        onChange={(e) => setSmsDraft(e.target.value)}
-                        className="w-full rounded-xl border border-slate-300 bg-[#FCFBFA] px-3 py-2.5 text-sm text-slate-800 focus:border-slate-900 focus:bg-white focus:outline-none"
-                      />
-                    </div>
-
-                    <div className="flex items-center gap-2.5">
-                      <button
-                        type="button"
-                        onClick={handleSaveSms}
-                        disabled={savingSms || !smsDraft.trim()}
-                        className="flex-1 inline-flex items-center justify-center gap-2 rounded-xl border border-slate-300 bg-white px-3.5 py-2.5 text-xs font-semibold text-slate-800 hover:bg-slate-50 disabled:opacity-60"
-                      >
-                        {savingSms ? (
-                          <Loader2 className="h-3.5 w-3.5 animate-spin" />
-                        ) : (
-                          <Save className="h-3.5 w-3.5" />
-                        )}
-                        {t("Enregistrer", "Save")}
-                      </button>
-
-                      <button
-                        type="button"
-                        onClick={handleCopySms}
-                        className="flex-1 inline-flex items-center justify-center gap-2 rounded-xl bg-slate-900 px-3.5 py-2.5 text-xs font-semibold text-white hover:bg-slate-800"
-                      >
-                        {copiedSms ? (
-                          <>
-                            <Check className="h-3.5 w-3.5 text-emerald-400" />
-                            {t("SMS copié !", "SMS copied!")}
-                          </>
-                        ) : (
-                          <>
-                            <Copy className="h-3.5 w-3.5" />
-                            {t("Copier le SMS", "Copy SMS")}
-                          </>
-                        )}
-                      </button>
-                    </div>
-                  </section>
-
-                  {/* COLONNE DROITE : PLAN D'ACTION EN 3 ONGLETS */}
-                  <section className="lg:col-span-7 rounded-2xl border border-slate-200 bg-white shadow-sm overflow-hidden">
-                    <div className="border-b border-slate-200 bg-slate-50/70 px-4 pt-3 flex flex-wrap gap-1.5">
-                      <button
-                        type="button"
-                        onClick={() => setPlanTab("strategy")}
-                        className={`inline-flex items-center gap-1.5 rounded-t-xl px-3.5 py-2.5 text-xs font-semibold border-b-2 transition-colors ${
-                          planTab === "strategy"
-                            ? "border-[#DC2626] bg-white text-slate-900"
-                            : "border-transparent text-slate-500 hover:text-slate-800"
-                        }`}
-                      >
-                        <Trophy className="h-3.5 w-3.5" />
-                        {t("Objectif & Matchs", "Objective & Matches")}
-                      </button>
-
-                      <button
-                        type="button"
-                        onClick={() => setPlanTab("team")}
-                        className={`inline-flex items-center gap-1.5 rounded-t-xl px-3.5 py-2.5 text-xs font-semibold border-b-2 transition-colors ${
-                          planTab === "team"
-                            ? "border-[#DC2626] bg-white text-slate-900"
-                            : "border-transparent text-slate-500 hover:text-slate-800"
-                        }`}
-                      >
-                        <Target className="h-3.5 w-3.5" />
-                        {t("Étapes équipe", "Team Steps")}
-                      </button>
-
-                      <button
-                        type="button"
-                        onClick={() => setPlanTab("security")}
-                        className={`inline-flex items-center gap-1.5 rounded-t-xl px-3.5 py-2.5 text-xs font-semibold border-b-2 transition-colors ${
-                          planTab === "security"
-                            ? "border-[#DC2626] bg-white text-slate-900"
-                            : "border-transparent text-slate-500 hover:text-slate-800"
-                        }`}
-                      >
-                        <ShieldCheck className="h-3.5 w-3.5" />
-                        {t("Sécurité & Paiements", "Safety & Payments")}
-                      </button>
-                    </div>
-
-                    <div className="p-5 sm:p-6 space-y-6">
-                      {planTab === "strategy" && (
-                        <>
-                          <div>
-                            <h3 className="text-xs font-bold uppercase tracking-wider text-slate-400 mb-2">
-                              {t("Objectif stratégique", "Strategic objective")}
-                            </h3>
-                            <p className="text-sm text-slate-700 leading-relaxed bg-[#FCFBFA] rounded-xl border border-slate-200/80 p-3.5">
-                              {selected.brief.campaign_objective}
-                            </p>
-                          </div>
-
-                          {selected.brief.mechanics?.length > 0 && (
-                            <div>
-                              <h3 className="text-xs font-bold uppercase tracking-wider text-slate-400 mb-2">
-                                {t(
-                                  "Mécaniques recommandées",
-                                  "Recommended mechanics"
-                                )}
-                              </h3>
-                              <ul className="space-y-2">
-                                {selected.brief.mechanics.map((item, idx) => (
-                                  <li
-                                    key={idx}
-                                    className="flex items-start gap-2.5 text-sm text-slate-700"
-                                  >
-                                    <Sparkles className="h-4 w-4 text-[#DC2626] shrink-0 mt-0.5" />
-                                    <span>{item}</span>
-                                  </li>
-                                ))}
-                              </ul>
-                            </div>
-                          )}
-
-                          <div>
-                            <h3 className="text-xs font-bold uppercase tracking-wider text-slate-400 mb-2.5">
-                              {t(
-                                "Affiches sportives sélectionnées",
-                                "Featured sports matches"
-                              )}
-                            </h3>
-                            <div className="grid grid-cols-1 gap-3">
-                              {selected.brief.featured_matches.map((fm, idx) => (
-                                <div
-                                  key={idx}
-                                  className="rounded-xl border border-slate-200 bg-[#FCFBFA] p-3.5 space-y-1.5"
-                                >
-                                  <div className="flex flex-wrap items-center justify-between gap-2">
-                                    <span className="text-sm font-bold text-slate-900">
-                                      {fm.match_label}
-                                    </span>
-                                    <span className="rounded-full bg-slate-200/80 px-2.5 py-0.5 text-[11px] font-semibold text-slate-700">
-                                      {fm.competition}
-                                    </span>
-                                  </div>
-                                  <p className="text-xs text-slate-600">
-                                    <span className="font-semibold text-slate-700">
-                                      {t("Angle :", "Angle:")}
-                                    </span>{" "}
-                                    {fm.suggested_odds_angle} ·{" "}
-                                    <span className="text-slate-500">
-                                      {formatDateTime(fm.kickoff_time_utc)}
-                                    </span>
-                                  </p>
-                                  <p className="text-xs text-slate-500 italic">
-                                    {fm.campaign_hook}
-                                  </p>
-                                </div>
-                              ))}
-                            </div>
-                          </div>
-                        </>
-                      )}
-
-                      {planTab === "team" && (
-                        <>
-                          <div>
-                            <h3 className="text-xs font-bold uppercase tracking-wider text-slate-400 mb-3">
-                              {t(
-                                "Plan d'action opérationnel (CRM)",
-                                "Operational CRM checklist"
-                              )}
-                            </h3>
-                            <ol className="space-y-2.5">
-                              {selected.brief.operational_instructions.map(
-                                (step, idx) => (
-                                  <li
-                                    key={idx}
-                                    className="flex items-start gap-3 rounded-xl border border-slate-200 bg-[#FCFBFA] p-3 text-sm text-slate-700"
-                                  >
-                                    <span className="inline-flex h-6 w-6 shrink-0 items-center justify-center rounded-full bg-slate-900 text-xs font-bold text-white">
-                                      {idx + 1}
-                                    </span>
-                                    <span className="leading-relaxed">{step}</span>
-                                  </li>
-                                )
-                              )}
-                            </ol>
-                          </div>
-
-                          <div className="rounded-xl border border-slate-200 bg-slate-50 p-4 space-y-2">
-                            <div className="flex items-center gap-2 text-xs font-bold uppercase tracking-wider text-slate-600">
-                              <TrendingUp className="h-4 w-4 text-[#DC2626]" />
-                              {t("Indicateurs de suivi (KPIs)", "Success KPIs")}
-                            </div>
-                            <p className="text-sm font-semibold text-slate-900">
-                              {selected.brief.kpis.primary_metric}{" "}
-                              <span className="font-normal text-slate-500">
-                                ({t("Horizon", "Horizon")}:{" "}
-                                {selected.brief.kpis.target_horizon_days}{" "}
-                                {t("jours", "days")})
-                              </span>
-                            </p>
-                            {selected.brief.kpis.success_criteria?.length > 0 && (
-                              <ul className="space-y-1 pt-1">
-                                {selected.brief.kpis.success_criteria.map(
-                                  (crit, idx) => (
-                                    <li
-                                      key={idx}
-                                      className="text-xs text-slate-600 flex items-center gap-2"
-                                    >
-                                      <Check className="h-3.5 w-3.5 text-emerald-600 shrink-0" />
-                                      <span>{crit}</span>
-                                    </li>
-                                  )
-                                )}
-                              </ul>
-                            )}
-                          </div>
-                        </>
-                      )}
-
-                      {planTab === "security" && (
-                        <>
-                          <div>
-                            <h3 className="flex items-center gap-2 text-xs font-bold uppercase tracking-wider text-slate-500 mb-3">
-                              <ShieldCheck className="h-4 w-4 text-emerald-600" />
-                              {t(
-                                "Conformité Jeu Responsable (Hors RG)",
-                                "Responsible Gambling & Guardrails"
-                              )}
-                            </h3>
-                            <ul className="space-y-2">
-                              {selected.brief.compliance_guardrails.map(
-                                (rule, idx) => (
-                                  <li
-                                    key={idx}
-                                    className="rounded-xl border border-emerald-200/80 bg-emerald-50/50 p-3 text-sm text-slate-700"
-                                  >
-                                    {rule}
-                                  </li>
-                                )
-                              )}
-                            </ul>
-                          </div>
-
-                          <div>
-                            <h3 className="flex items-center gap-2 text-xs font-bold uppercase tracking-wider text-slate-500 mb-3">
-                              <Wallet className="h-4 w-4 text-[#DC2626]" />
-                              {t(
-                                "Intégration paiements locaux",
-                                "Local payment integration"
-                              )}
-                            </h3>
-                            <ul className="space-y-2">
-                              {selected.brief.local_payment_integration.map(
-                                (pay, idx) => (
-                                  <li
-                                    key={idx}
-                                    className="rounded-xl border border-slate-200 bg-[#FCFBFA] p-3 text-sm text-slate-700"
-                                  >
-                                    {pay}
-                                  </li>
-                                )
-                              )}
-                            </ul>
-                          </div>
-                        </>
-                      )}
-                    </div>
-                  </section>
+                  <CampaignActionPlanTabs
+                    campaign={selected}
+                    planTab={planTab}
+                    formatDateTime={formatDateTime}
+                    onChangePlanTab={setPlanTab}
+                  />
                 </div>
               </div>
             )}
@@ -1171,590 +784,41 @@ export default function CampaignsPage() {
 
         {/* ONGLET 2 : NOUVELLE CAMPAGNE IA */}
         {activeTab === "new" && (
-          <form
-            onSubmit={handleGenerate}
-            className="rounded-2xl border border-slate-200 bg-white p-5 sm:p-7 shadow-sm space-y-6"
-          >
-            {/* ÉTAPE 1 : PUBLIC & NIVEAU DE RISQUE */}
-            <div className="space-y-3">
-              <div className="flex items-center gap-2">
-                <span className="inline-flex h-6 w-6 items-center justify-center rounded-full bg-slate-900 text-xs font-bold text-white">
-                  1
-                </span>
-                <h2 className="text-sm font-bold text-slate-900">
-                  {t(
-                    "Choisir le public et le niveau de risque",
-                    "Choose audience & churn risk scope"
-                  )}
-                </h2>
-              </div>
-
-              <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-                <div>
-                  <label
-                    htmlFor="persona-select"
-                    className="block text-xs font-semibold text-slate-700 mb-1.5"
-                  >
-                    {t("Catégorie de joueurs", "Player segment")}
-                  </label>
-                  <select
-                    id="persona-select"
-                    value={targetPersona}
-                    onChange={(e) => setTargetPersona(e.target.value)}
-                    className="w-full rounded-xl border border-slate-300 bg-[#FCFBFA] px-3.5 py-2.5 text-sm text-slate-900 focus:border-slate-900 focus:bg-white focus:outline-none"
-                  >
-                    {personaOptions.map((opt) => (
-                      <option key={opt.value} value={opt.value}>
-                        {opt.label}
-                      </option>
-                    ))}
-                  </select>
-                </div>
-
-                <div>
-                  <span className="block text-xs font-semibold text-slate-700 mb-1.5">
-                    {t("Urgence de départ", "Churn urgency")}
-                  </span>
-                  <div className="grid grid-cols-3 gap-2">
-                    {[
-                      {
-                        value: "at_risk" as const,
-                        label: t("Tous à risque", "All at-risk"),
-                      },
-                      {
-                        value: "Critique" as const,
-                        label: t("Départs urgents", "Urgent churn"),
-                      },
-                      {
-                        value: "Modéré" as const,
-                        label: t("À surveiller", "To watch"),
-                      },
-                    ].map((scope) => (
-                      <button
-                        key={scope.value}
-                        type="button"
-                        onClick={() => setRiskScope(scope.value)}
-                        className={`rounded-xl border px-2.5 py-2.5 text-xs font-semibold transition-all ${
-                          riskScope === scope.value
-                            ? "border-slate-900 bg-slate-900 text-white"
-                            : "border-slate-300 bg-[#FCFBFA] text-slate-700 hover:bg-slate-100"
-                        }`}
-                      >
-                        {scope.label}
-                      </button>
-                    ))}
-                  </div>
-                </div>
-              </div>
-            </div>
-
-            <hr className="border-slate-200" />
-
-            {/* ÉTAPE 2 : MATCH & MODE EN DIRECT */}
-            <div className="space-y-4">
-              <div className="flex items-center justify-between gap-2 flex-wrap">
-                <div className="flex items-center gap-2">
-                  <span className="inline-flex h-6 w-6 items-center justify-center rounded-full bg-slate-900 text-xs font-bold text-white">
-                    2
-                  </span>
-                  <h2 className="text-sm font-bold text-slate-900">
-                    {t(
-                      "Mettre en avant un match ou le Direct (The ODDS API)",
-                      "Highlight a match or Live event (The ODDS API)"
-                    )}
-                  </h2>
-                </div>
-                <span className="text-xs font-medium text-slate-500">
-                  {matchesLoading ? (
-                    <span className="inline-flex items-center gap-1">
-                      <Loader2 className="h-3 w-3 animate-spin" />
-                      {t("Chargement des matchs...", "Loading matches...")}
-                    </span>
-                  ) : (
-                    <>
-                      {totalMatchesCount}{" "}
-                      {t("matchs synchronisés ·", "synced matches ·")}{" "}
-                      <strong className="text-[#DC2626]">
-                        {liveMatches.length} {t("en direct", "live")}
-                      </strong>
-                    </>
-                  )}
-                </span>
-              </div>
-
-              {/* 3 boutons de mode */}
-              <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
-                <button
-                  type="button"
-                  onClick={() => {
-                    setMatchMode("auto");
-                    setFeaturedMatchId("");
-                  }}
-                  className={`rounded-xl border px-3.5 py-3 text-left transition-all ${
-                    matchMode === "auto"
-                      ? "border-slate-900 bg-slate-900 text-white"
-                      : "border-slate-300 bg-[#FCFBFA] text-slate-700 hover:bg-slate-50"
-                  }`}
-                >
-                  <div className="flex items-center gap-2 text-xs font-bold">
-                    <Sparkles className="h-3.5 w-3.5" />
-                    {t("Choix automatique (IA)", "Automatic choice (AI)")}
-                  </div>
-                  <p
-                    className={`text-[11px] mt-1 ${
-                      matchMode === "auto" ? "text-slate-300" : "text-slate-500"
-                    }`}
-                  >
-                    {t(
-                      "L'IA sélectionne les meilleures affiches du jour.",
-                      "AI picks top matches from the live feed."
-                    )}
-                  </p>
-                </button>
-
-                <button
-                  type="button"
-                  onClick={() => setMatchMode("live")}
-                  className={`rounded-xl border px-3.5 py-3 text-left transition-all ${
-                    matchMode === "live"
-                      ? "border-[#DC2626] bg-[#DC2626] text-white"
-                      : "border-slate-300 bg-[#FCFBFA] text-slate-700 hover:bg-rose-50/60"
-                  }`}
-                >
-                  <div className="flex items-center gap-2 text-xs font-bold">
-                    <Radio className="h-3.5 w-3.5 animate-pulse" />
-                    {t(
-                      `Matchs EN DIRECT (${liveMatches.length})`,
-                      `LIVE Matches (${liveMatches.length})`
-                    )}
-                  </div>
-                  <p
-                    className={`text-[11px] mt-1 ${
-                      matchMode === "live" ? "text-rose-100" : "text-slate-500"
-                    }`}
-                  >
-                    {t(
-                      "Mettre en avant le direct + idées flash à exploiter.",
-                      "Highlight in-play action + flash ideas."
-                    )}
-                  </p>
-                </button>
-
-                <button
-                  type="button"
-                  onClick={() => setMatchMode("pick")}
-                  className={`rounded-xl border px-3.5 py-3 text-left transition-all ${
-                    matchMode === "pick"
-                      ? "border-slate-900 bg-slate-900 text-white"
-                      : "border-slate-300 bg-[#FCFBFA] text-slate-700 hover:bg-slate-50"
-                  }`}
-                >
-                  <div className="flex items-center gap-2 text-xs font-bold">
-                    <Search className="h-3.5 w-3.5" />
-                    {t(
-                      `Choisir un match (${totalMatchesCount} dispo)`,
-                      `Pick a match (${totalMatchesCount} avail.)`
-                    )}
-                  </div>
-                  <p
-                    className={`text-[11px] mt-1 ${
-                      matchMode === "pick" ? "text-slate-300" : "text-slate-500"
-                    }`}
-                  >
-                    {t(
-                      "Rechercher parmi tous les matchs synchronisés.",
-                      "Search across every synced match."
-                    )}
-                  </p>
-                </button>
-              </div>
-
-              {/* PANNEAU MODE EN DIRECT */}
-              {matchMode === "live" && (
-                <div className="rounded-2xl border border-rose-200 bg-rose-50/40 p-4 space-y-4">
-                  <div className="flex flex-wrap items-center justify-between gap-2">
-                    <div className="flex items-center gap-2">
-                      <span className="inline-flex h-2.5 w-2.5 rounded-full bg-[#DC2626] animate-pulse" />
-                      <h3 className="text-xs font-bold uppercase tracking-wider text-slate-900">
-                        {t(
-                          "Matchs actuellement en direct",
-                          "Matches currently LIVE"
-                        )}
-                      </h3>
-                    </div>
-                    <button
-                      type="button"
-                      onClick={handleRefreshLive}
-                      disabled={refreshingLive}
-                      className="inline-flex items-center gap-1.5 rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-xs font-semibold text-slate-800 hover:bg-slate-50 disabled:opacity-60"
-                    >
-                      <RefreshCw
-                        className={`h-3.5 w-3.5 ${
-                          refreshingLive ? "animate-spin" : ""
-                        }`}
-                      />
-                      {t("Vérifier le direct", "Refresh Live")}
-                    </button>
-                  </div>
-
-                  {liveMatches.length === 0 ? (
-                    <div className="rounded-xl border border-dashed border-rose-300 bg-white p-4 text-xs text-slate-600 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
-                      <span>
-                        {t(
-                          "Aucun match en direct détecté à cette minute. Actualisez le direct ou choisissez parmi tous les matchs à venir.",
-                          "No live matches detected right now. Refresh the live feed or pick from upcoming matches."
-                        )}
-                      </span>
-                      <button
-                        type="button"
-                        onClick={() => setMatchMode("pick")}
-                        className="rounded-lg bg-slate-900 px-3 py-1.5 text-xs font-semibold text-white shrink-0"
-                      >
-                        {t(
-                          `Voir les ${totalMatchesCount} matchs`,
-                          `Browse ${totalMatchesCount} matches`
-                        )}
-                      </button>
-                    </div>
-                  ) : (
-                    <div className="grid grid-cols-1 md:grid-cols-2 gap-2.5 max-h-60 overflow-y-auto pr-1">
-                      {liveMatches.map((m) => {
-                        const isPicked = featuredMatchId === m.external_match_id;
-                        const elapsed = getLiveElapsed(m, nowMs);
-                        return (
-                          <button
-                            key={m.external_match_id}
-                            type="button"
-                            onClick={() =>
-                              setFeaturedMatchId(
-                                isPicked ? "" : m.external_match_id
-                              )
-                            }
-                            className={`rounded-xl border p-3 text-left transition-all ${
-                              isPicked
-                                ? "border-[#DC2626] bg-white ring-2 ring-[#DC2626]/20"
-                                : "border-slate-200 bg-white hover:border-slate-300"
-                            }`}
-                          >
-                            <div className="flex items-center justify-between gap-2 text-[11px]">
-                              <span className="font-semibold text-slate-500 truncate">
-                                {m.competition}
-                              </span>
-                              <span className="inline-flex items-center gap-1 rounded-full bg-rose-100 px-2 py-0.5 font-bold text-[#DC2626] shrink-0">
-                                ● LIVE {elapsed ? `~${elapsed}'` : ""}
-                              </span>
-                            </div>
-                            <p className="text-xs font-bold text-slate-900 mt-1">
-                              {m.home_team} vs {m.away_team}
-                            </p>
-                            <div className="flex items-center justify-between mt-1.5 text-[11px] text-slate-600">
-                              <span>
-                                {m.odds["1"] ?? "—"} / {m.odds.X ?? "—"} /{" "}
-                                {m.odds["2"] ?? "—"}
-                              </span>
-                              {m.live_score &&
-                                m.live_score.home !== null &&
-                                m.live_score.away !== null && (
-                                  <span className="rounded bg-slate-900 px-1.5 py-0.5 font-bold text-white">
-                                    {m.live_score.home} - {m.live_score.away}
-                                  </span>
-                                )}
-                            </div>
-                          </button>
-                        );
-                      })}
-                    </div>
-                  )}
-
-                  {/* Idées marketing à exploiter avec le Direct */}
-                  <div className="space-y-2 pt-1">
-                    <div className="flex items-center gap-1.5 text-xs font-bold text-slate-800">
-                      <Zap className="h-3.5 w-3.5 text-[#DC2626]" />
-                      {t(
-                        "Idées prêtes à cliquer pour exploiter le Direct :",
-                        "One-click ideas to exploit Live matches:"
-                      )}
-                    </div>
-                    <div className="grid grid-cols-1 md:grid-cols-3 gap-2.5">
-                      {LIVE_MARKETING_IDEAS.map((idea) => {
-                        const activeIdea = selectedLiveIdeaId === idea.id;
-                        return (
-                          <button
-                            key={idea.id}
-                            type="button"
-                            onClick={() => handleApplyLiveIdea(idea)}
-                            className={`rounded-xl border p-3 text-left transition-all ${
-                              activeIdea
-                                ? "border-slate-900 bg-slate-900 text-white"
-                                : "border-slate-200 bg-white text-slate-800 hover:border-slate-400"
-                            }`}
-                          >
-                            <p className="text-xs font-bold">
-                              {campaignLang === "en" || isEn
-                                ? idea.titleEn
-                                : idea.titleFr}
-                            </p>
-                            <p
-                              className={`text-[11px] mt-1 leading-snug ${
-                                activeIdea ? "text-slate-300" : "text-slate-500"
-                              }`}
-                            >
-                              {campaignLang === "en" || isEn
-                                ? idea.descEn
-                                : idea.descFr}
-                            </p>
-                          </button>
-                        );
-                      })}
-                    </div>
-                  </div>
-                </div>
-              )}
-
-              {/* PANNEAU RECHERCHE TOUS LES MATCHS */}
-              {matchMode === "pick" && (
-                <div className="rounded-2xl border border-slate-200 bg-[#FCFBFA] p-4 space-y-3">
-                  <div className="flex flex-col sm:flex-row sm:items-center gap-2.5">
-                    <div className="relative flex-1">
-                      <Search className="h-4 w-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
-                      <input
-                        type="text"
-                        value={matchQuery}
-                        onChange={(e) => setMatchQuery(e.target.value)}
-                        placeholder={t(
-                          `Rechercher équipe ou ligue parmi ${totalMatchesCount} matchs...`,
-                          `Search team or league across ${totalMatchesCount} matches...`
-                        )}
-                        className="w-full rounded-xl border border-slate-300 bg-white pl-9 pr-3 py-2 text-xs text-slate-900 focus:border-slate-900 focus:outline-none"
-                      />
-                    </div>
-                    <span className="text-[11px] text-slate-500 shrink-0">
-                      {filteredMatches.length} / {totalMatchesCount}{" "}
-                      {t("matchs", "matches")}
-                    </span>
-                  </div>
-
-                  {selectedMatchObj && (
-                    <div className="rounded-xl border border-emerald-200 bg-emerald-50 px-3 py-2 text-xs text-emerald-900 flex items-center justify-between gap-2">
-                      <span>
-                        <strong>{t("Sélectionné :", "Selected:")}</strong>{" "}
-                        {selectedMatchObj.home_team} vs{" "}
-                        {selectedMatchObj.away_team} ({selectedMatchObj.competition})
-                      </span>
-                      <button
-                        type="button"
-                        onClick={() => setFeaturedMatchId("")}
-                        className="font-semibold underline"
-                      >
-                        {t("Retirer", "Clear")}
-                      </button>
-                    </div>
-                  )}
-
-                  <div className="grid grid-cols-1 md:grid-cols-2 gap-2 max-h-64 overflow-y-auto pr-1">
-                    {filteredMatches.slice(0, 80).map((m) => {
-                      const isPicked = featuredMatchId === m.external_match_id;
-                      return (
-                        <button
-                          key={m.external_match_id}
-                          type="button"
-                          onClick={() =>
-                            setFeaturedMatchId(
-                              isPicked ? "" : m.external_match_id
-                            )
-                          }
-                          className={`rounded-xl border p-2.5 text-left transition-all ${
-                            isPicked
-                              ? "border-slate-900 bg-slate-900 text-white"
-                              : "border-slate-200 bg-white text-slate-800 hover:border-slate-300"
-                          }`}
-                        >
-                          <div className="flex items-center justify-between gap-2 text-[11px]">
-                            <span
-                              className={`truncate ${
-                                isPicked ? "text-slate-300" : "text-slate-500"
-                              }`}
-                            >
-                              {m.competition}
-                            </span>
-                            {m.match_status === "live" ? (
-                              <span className="rounded-full bg-[#DC2626] px-1.5 py-0.5 text-[10px] font-bold text-white">
-                                LIVE
-                              </span>
-                            ) : (
-                              <span
-                                className={`shrink-0 ${
-                                  isPicked ? "text-slate-300" : "text-slate-400"
-                                }`}
-                              >
-                                {formatDateTime(m.kickoff_at_utc)}
-                              </span>
-                            )}
-                          </div>
-                          <p className="text-xs font-bold mt-0.5 truncate">
-                            {m.home_team} vs {m.away_team}
-                          </p>
-                          <p
-                            className={`text-[11px] mt-0.5 ${
-                              isPicked ? "text-slate-300" : "text-slate-500"
-                            }`}
-                          >
-                            1: {m.odds["1"] ?? "—"} · X: {m.odds.X ?? "—"} · 2:{" "}
-                            {m.odds["2"] ?? "—"}
-                          </p>
-                        </button>
-                      );
-                    })}
-                  </div>
-                  {filteredMatches.length > 80 && (
-                    <p className="text-[11px] text-slate-500">
-                      {t(
-                        "Affichage limité aux 80 premiers résultats — précisez votre recherche ci-dessus.",
-                        "Showing first 80 matches — narrow your search above."
-                      )}
-                    </p>
-                  )}
-                </div>
-              )}
-            </div>
-
-            <hr className="border-slate-200" />
-
-            {/* ÉTAPE 3 : LANGUE DE LA CAMPAGNE + OFFRE MARKETING */}
-            <div className="space-y-4">
-              <div className="flex items-center gap-2">
-                <span className="inline-flex h-6 w-6 items-center justify-center rounded-full bg-slate-900 text-xs font-bold text-white">
-                  3
-                </span>
-                <h2 className="text-sm font-bold text-slate-900">
-                  {t(
-                    "Choisir la langue de la campagne et l'offre",
-                    "Choose campaign language & marketing offer"
-                  )}
-                </h2>
-              </div>
-
-              {/* Sélecteur dédié langue de génération de la campagne */}
-              <div className="rounded-xl border border-slate-200 bg-[#FCFBFA] p-3.5 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
-                <div className="flex items-center gap-2.5">
-                  <Languages className="h-4 w-4 text-[#DC2626] shrink-0" />
-                  <div>
-                    <p className="text-xs font-bold text-slate-900">
-                      {t(
-                        "Langue de rédaction (IA, SMS & PDF)",
-                        "Output language (AI, SMS & PDF)"
-                      )}
-                    </p>
-                    <p className="text-[11px] text-slate-500">
-                      {t(
-                        "Indépendant de la langue du menu : choisissez dans quelle langue les joueurs recevront le SMS.",
-                        "Independent from UI language: pick which language the SMS and PDF brief will use."
-                      )}
-                    </p>
-                  </div>
-                </div>
-
-                <div className="inline-flex rounded-lg border border-slate-300 bg-white p-0.5 self-start sm:self-auto">
-                  <button
-                    type="button"
-                    onClick={() => handleSwitchCampaignLang("fr")}
-                    className={`rounded-md px-3 py-1.5 text-xs font-semibold transition-all ${
-                      campaignLang === "fr"
-                        ? "bg-slate-900 text-white"
-                        : "text-slate-700 hover:bg-slate-100"
-                    }`}
-                  >
-                    🇫🇷 Français
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => handleSwitchCampaignLang("en")}
-                    className={`rounded-md px-3 py-1.5 text-xs font-semibold transition-all ${
-                      campaignLang === "en"
-                        ? "bg-slate-900 text-white"
-                        : "text-slate-700 hover:bg-slate-100"
-                    }`}
-                  >
-                    🇬🇧 English
-                  </button>
-                </div>
-              </div>
-
-              <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-                <div>
-                  <label
-                    htmlFor="lever-input"
-                    className="block text-xs font-semibold text-slate-700 mb-1.5"
-                  >
-                    {t("Idée principale / Levier", "Main offer / Lever")}
-                  </label>
-                  <input
-                    id="lever-input"
-                    type="text"
-                    value={lever}
-                    onChange={(e) => {
-                      setLever(e.target.value);
-                      setSelectedLiveIdeaId("");
-                    }}
-                    placeholder={t(
-                      "Ex : Freebet 2$ sur match phare",
-                      "e.g. $2 Freebet on top match"
-                    )}
-                    className="w-full rounded-xl border border-slate-300 bg-[#FCFBFA] px-3.5 py-2.5 text-sm text-slate-900 focus:border-slate-900 focus:bg-white focus:outline-none"
-                  />
-                </div>
-
-                <div>
-                  <label
-                    htmlFor="promo-input"
-                    className="block text-xs font-semibold text-slate-700 mb-1.5"
-                  >
-                    {t(
-                      "Détail promo / bonus (optionnel)",
-                      "Promo / bonus detail (optional)"
-                    )}
-                  </label>
-                  <input
-                    id="promo-input"
-                    type="text"
-                    value={promoNote}
-                    onChange={(e) => setPromoNote(e.target.value)}
-                    placeholder={t(
-                      "Ex : Bonus dépôt 100 % Mobile Money",
-                      "e.g. 100% Mobile Money deposit bonus"
-                    )}
-                    className="w-full rounded-xl border border-slate-300 bg-[#FCFBFA] px-3.5 py-2.5 text-sm text-slate-900 focus:border-slate-900 focus:bg-white focus:outline-none"
-                  />
-                </div>
-              </div>
-            </div>
-
-            <div className="flex items-center justify-end gap-3 pt-2">
-              <button
-                type="submit"
-                disabled={generating}
-                className="inline-flex items-center gap-2 rounded-xl bg-slate-900 px-5 py-3 text-sm font-semibold text-white shadow-sm hover:bg-slate-800 disabled:opacity-60 transition-colors"
-              >
-                {generating ? (
-                  <>
-                    <Loader2 className="h-4 w-4 animate-spin" />
-                    {t(
-                      "Génération en cours (IA + PDF + Excel)...",
-                      "Generating (AI + PDF + Excel)..."
-                    )}
-                  </>
-                ) : (
-                  <>
-                    <Sparkles className="h-4 w-4 text-rose-400" />
-                    {t(
-                      "Générer la campagne IA",
-                      "Generate AI campaign"
-                    )}
-                  </>
-                )}
-              </button>
-            </div>
-          </form>
+          <NewCampaignForm
+            targetPersona={targetPersona}
+            riskScope={riskScope}
+            personaOptions={personaOptions}
+            matchMode={matchMode}
+            featuredMatchId={featuredMatchId}
+            matchQuery={matchQuery}
+            filteredMatches={filteredMatches}
+            liveMatches={liveMatches}
+            totalMatchesCount={totalMatchesCount}
+            matchesLoading={matchesLoading}
+            selectedMatchObj={selectedMatchObj}
+            refreshingLive={refreshingLive}
+            nowMs={nowMs}
+            campaignLang={campaignLang}
+            selectedLiveIdeaId={selectedLiveIdeaId}
+            lever={lever}
+            promoNote={promoNote}
+            generating={generating}
+            formatDateTime={formatDateTime}
+            onChangeTargetPersona={setTargetPersona}
+            onChangeRiskScope={setRiskScope}
+            onChangeMatchMode={setMatchMode}
+            onChangeFeaturedMatchId={setFeaturedMatchId}
+            onChangeMatchQuery={setMatchQuery}
+            onRefreshLive={() => void handleRefreshLive()}
+            onApplyLiveIdea={handleApplyLiveIdea}
+            onSwitchCampaignLang={handleSwitchCampaignLang}
+            onChangeLever={(value) => {
+              setLever(value);
+              setSelectedLiveIdeaId("");
+            }}
+            onChangePromoNote={setPromoNote}
+            onSubmit={(e) => void handleGenerate(e)}
+          />
         )}
       </div>
     </AppShell>

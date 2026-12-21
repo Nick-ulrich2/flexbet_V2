@@ -21,6 +21,20 @@ Plateforme décisionnelle bilingue (**Français / Anglais**) conçue pour analys
 
 ---
 
+## Architecture modulaire & Scalabilité
+
+Le code a été découpé en modules courts, lisibles et commentés en français pour faciliter la maintenance humaine et la montée en charge multi-workers :
+
+| Couche | Modules | Rôle |
+| :--- | :--- | :--- |
+| **Moteur ML (`app/ml/`)** | `preprocessing.py`, `segmentation.py`, `models.py`, `explainability.py`, `churn_engine.py` | Nettoyage & anti-fuite, segmentation K-Means, benchmark des modèles, explications métier et orchestration en 5 étapes |
+| **Routes API (`app/routers/`)** | `deps.py`, `tenants.py`, `auth.py`, `market.py`, `churn.py`, `campaigns.py`, `emails.py` | Découpage propre des endpoints FastAPI autour d'un `app/main.py` allégé |
+| **Cache & Anti-brute-force (`app/core/`)** | `state_backend.py` (`SharedCache`, `DistributedRateLimiter`) | Cache mémoire en local, bascule automatique sur **Redis** dès que `REDIS_URL` est défini |
+| **Composants UI (`frontend/src/components/`)** | `dashboard/` (`DashboardKpiCards`, `PlayersListTable`), `campaigns/` (`CampaignSmsPanel`, `CampaignActionPlanTabs`, `NewCampaignForm`) | Pages Next.js courtes et réutilisables |
+| **Scripts de production (`scripts/`)** | `run_scheduler.py`, `migrate_sqlite_to_postgres.py` | Planificateur d’e-mails autonome (pour déploiement multi-workers) et migration SQLite → PostgreSQL |
+
+---
+
 ## Configuration (`.env`)
 
 Variables utilisées par le backend (ne jamais commiter de clés secrètes dans Git) :

@@ -38,6 +38,12 @@ class Settings(BaseModel):
     smtp_user: str = os.getenv("SMTP_USER", "").strip()
     smtp_password: str = os.getenv("SMTP_PASSWORD", "").strip()
     smtp_from: str = os.getenv("SMTP_FROM", "").strip()
+    redis_url: str = os.getenv("REDIS_URL", "").strip()
+    enable_scheduler: bool = os.getenv("ENABLE_SCHEDULER", "true").strip().lower() not in {
+        "0",
+        "false",
+        "no",
+    }
     cors_origins: list[str] = [
         origin.strip()
         for origin in os.getenv("CORS_ORIGINS", "http://localhost:3000,http://127.0.0.1:3000").split(",")
