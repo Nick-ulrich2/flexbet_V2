@@ -1,4 +1,17 @@
-"""Routes de gestion et d'envoi des rapports e-mail automatiques (SMTP ou aperçu .eml)."""
+"""Routes de planification et d'envoi des rapports e-mail automatiques.
+
+CONTEXTE DANS LE PROJET :
+- Qui appelle ces routes ? La page `/emails` du frontend :
+  - `GET /email-schedules` : affiche la liste des destinataires et si le SMTP est prêt.
+  - `POST /email-schedules` : formulaire pour ajouter une adresse (quotidien / hebdo / mensuel).
+  - `DELETE /email-schedules/{id}` : bouton supprimer sur une règle d'envoi.
+  - `POST /email-schedules/send-now` : bouton « Envoyer maintenant » (test ou diffusion réelle).
+  - `GET /email-schedules/eml/{filename}` : télécharge l'aperçu `.eml` local si SMTP est vide.
+- Où se trouve la logique métier ? Dans `app/services/email_service.py` (envoi SMTP réel
+  avec pièces jointes PDF + Excel, ou fichier `.eml` local en mode démo).
+- En cas de bug d'envoi, quoi vérifier en premier ? Les variables `SMTP_HOST`, `SMTP_PORT`,
+  `SMTP_USER`, `SMTP_PASSWORD` et `SMTP_FROM` dans `.env`.
+"""
 
 from __future__ import annotations
 
@@ -18,8 +31,8 @@ from app.services.email_service import (
 )
 
 
-def build_emails_router(rt: AppRuntime) -> APIRouter:
-    """Crée les endpoints de planification et d'envoi immédiat des rapports e-mail."""
+def build_emails_router(app_runtime: AppRuntime) -> APIRouter:
+    """Crée les endpoints de gestion et d'envoi immédiat des rapports e-mail."""
     router = APIRouter(tags=["Emails"])
 
     @router.get("/api/v1/workspace/{slug}/email-schedules")
@@ -27,19 +40,27 @@ def build_emails_router(rt: AppRuntime) -> APIRouter:
         slug: str,
         authorization: str | None = Header(default=None),
     ) -> dict[str, Any]:
-        """Liste les destinataires automatiques et indique si le SMTP réel est configuré."""
-        clean_slug, _payload, _user_out = rt.authorize_workspace(slug, authorization)
-        return list_email_schedules(rt.active_db_url, clean_slug, settings=rt.settings)
+        """Liste les règles d'envoi automatique et indique si l'envoi SMTP réel est configuré."""
+        platform_slug, _token_data, _connected_user = app_runtime.authorize_workspace(slug, authorization)
+        return list_email_schedules(
+            app_runtime.active_db_url,
+            platform_slug,
+            settings=app_runtime.settings,
+        )
 
     @router.post("/api/v1/workspace/{slug}/email-schedules", status_code=201)
     def workspace_email_schedules_create(
         slug: str,
-        req: EmailScheduleCreate,
+        schedule_request: EmailScheduleCreate,
         authorization: str | None = Header(default=None),
     ) -> dict[str, Any]:
-        """Ajoute une nouvelle règle d'envoi automatique (quotidien, hebdo ou mensuel)."""
-        clean_slug, _payload, _user_out = rt.authorize_workspace(slug, authorization)
-        return create_email_schedule(rt.active_db_url, clean_slug, req)
+        """Ajoute un nouveau destinataire automatique pour la plateforme active."""
+        platform_slug, _token_data, _connected_user = app_runtime.authorize_workspace(slug, authorization)
+        return create_email_schedule(
+            app_runtime.active_db_url,
+            platform_slug,
+            schedule_request,
+        )
 
     @router.delete("/api/v1/workspace/{slug}/email-schedules/{schedule_id}")
     def workspace_email_schedules_delete(
@@ -48,25 +69,26 @@ def build_emails_router(rt: AppRuntime) -> APIRouter:
         authorization: str | None = Header(default=None),
     ) -> dict[str, Any]:
         """Supprime une règle d'envoi appartenant à la plateforme active."""
-        clean_slug, _payload, _user_out = rt.authorize_workspace(slug, authorization)
-        return delete_email_schedule(rt.active_db_url, clean_slug, schedule_id)
+        platform_slug, _token_data, _connected_user = app_runtime.authorize_workspace(slug, authorization)
+        return delete_email_schedule(app_runtime.active_db_url, platform_slug, schedule_id)
 
     @router.post("/api/v1/workspace/{slug}/email-schedules/send-now")
     def workspace_email_send_now(
         slug: str,
-        req: EmailSendNowRequest | None = None,
+        send_now_request: EmailSendNowRequest | None = None,
         authorization: str | None = Header(default=None),
     ) -> dict[str, Any]:
-        """Déclenche un envoi immédiat (vers une adresse de test ou tous les destinataires actifs)."""
-        clean_slug, _payload, _user_out = rt.authorize_workspace(slug, authorization)
-        body = req or EmailSendNowRequest()
+        """Envoie la campagne tout de suite (soit vers une adresse test, soit à tous les inscrits)."""
+        platform_slug, _token_data, _connected_user = app_runtime.authorize_workspace(slug, authorization)
+        effective_request = send_now_request or EmailSendNowRequest()
+
         return send_tenant_campaign_email(
-            rt.active_db_url,
-            clean_slug,
-            recipient_email=body.recipient_email,
-            campaign_id=body.campaign_id,
-            settings=rt.settings,
-            exports_root=rt.exports_dir_override,
+            app_runtime.active_db_url,
+            platform_slug,
+            recipient_email=effective_request.recipient_email,
+            campaign_id=effective_request.campaign_id,
+            settings=app_runtime.settings,
+            exports_root=app_runtime.exports_dir_override,
         )
 
     @router.get("/api/v1/workspace/{slug}/email-schedules/eml/{filename}")
@@ -75,14 +97,18 @@ def build_emails_router(rt: AppRuntime) -> APIRouter:
         filename: str,
         authorization: str | None = Header(default=None),
     ) -> FileResponse:
-        """Permet de télécharger un aperçu .eml généré en mode démo local (sans SMTP)."""
-        clean_slug, _payload, _user_out = rt.authorize_workspace(slug, authorization)
-        eml_path = get_email_eml_path(
-            rt.active_db_url,
-            clean_slug,
+        """Permet de télécharger un fichier `.eml` d'aperçu créé localement quand SMTP est absent."""
+        platform_slug, _token_data, _connected_user = app_runtime.authorize_workspace(slug, authorization)
+        preview_eml_path = get_email_eml_path(
+            app_runtime.active_db_url,
+            platform_slug,
             filename,
-            exports_root=rt.exports_dir_override,
+            exports_root=app_runtime.exports_dir_override,
         )
-        return FileResponse(path=eml_path, media_type="message/rfc822", filename=eml_path.name)
+        return FileResponse(
+            path=preview_eml_path,
+            media_type="message/rfc822",
+            filename=preview_eml_path.name,
+        )
 
     return router

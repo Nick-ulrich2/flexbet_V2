@@ -1,5 +1,15 @@
 """Chef d'orchestre du moteur ML Anti-Churn (KoraIQ).
 
+CONTEXTE DANS LE PROJET :
+- Qui appelle ce fichier ? `app/services/churn_service.py` (lui-même appelé par
+  la route `POST /api/v1/workspace/{slug}/churn/train`, déclenchée par les boutons
+  « Importer joueurs (.csv) » et « Recalculer les risques » sur `/dashboard`).
+- Où va le résultat ? Le modèle entraîné est enregistré sur le disque dans
+  `models/*.joblib`, les métriques vont dans `model_registry`, et les scores de
+  chaque joueur vont dans `player_churn_scores`.
+- En cas de bug, quoi vérifier en premier ? L'existence du fichier CSV passé en
+  `dataset_path` et les noms de colonnes attendus par `preprocessing.py`.
+
 Ce fichier se lit comme une recette en 5 étapes :
 1. Nettoyer le CSV et créer les indicateurs utiles (`preprocessing.py`).
 2. Classer les joueurs en 4 profils métier (`segmentation.py`).

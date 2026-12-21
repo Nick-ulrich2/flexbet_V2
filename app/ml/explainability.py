@@ -1,10 +1,19 @@
 """Traduction des scores du modèle en messages simples pour l'équipe marketing.
 
+CONTEXTE DANS LE PROJET :
+- Qui appelle ce fichier ? `app/ml/churn_engine.py` (étape 5, juste après que le
+  modèle a donné une probabilité entre 0 et 100 % à chaque joueur).
+- Où va le résultat ? Les lignes renvoyées par `build_player_score_rows` sont
+  insérées dans la table SQL `player_churn_scores`, puis affichées telles quelles
+  dans le tableau de la page `/dashboard` et dans les exports CSV / Excel.
+- En cas de bug, quoi vérifier en premier ? Que les colonnes utilisées pour les
+  raisons (`days_since_last_activity`, `payment_failures`, `satisfaction_score`,
+  `support_tickets_raised`, `gaming_sessions_per_week`, `roi_player`) sont bien
+  présentes dans le tableau noté.
+
 Un chiffre comme « 78 % » ne dit pas quoi faire à un marketeur.
-Ce fichier transforme chaque note en :
-- un niveau clair (Faible / Modéré / Critique),
-- une urgence estimée (ex : 0 à 7 jours),
-- jusqu'à 3 raisons faciles à lire pour comprendre pourquoi ce joueur risque de partir.
+Ce fichier transforme chaque note en niveau clair (Faible / Modéré / Critique),
+en urgence estimée (ex : 0 à 7 jours) et en 3 raisons concrètes.
 """
 
 from __future__ import annotations

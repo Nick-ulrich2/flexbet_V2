@@ -1,10 +1,21 @@
 """Préparation des données joueurs avant de les donner aux modèles de Machine Learning.
 
-Ce fichier transforme un fichier CSV brut (parfois désordonné) en un tableau propre :
-1. On passe tous les montants en dollars (USD) pour comparer les plateformes entre elles.
-2. On remplace les chiffres impossibles (ex : âge = -5 ou 200) par des limites réalistes.
-3. On crée 7 nouveaux indicateurs simples qui parlent mieux au modèle que les chiffres bruts.
-4. On prépare le bloc qui bouche les cases vides (valeurs manquantes) sans jamais tricher.
+CONTEXTE DANS LE PROJET :
+- Qui appelle ce fichier ? `app/ml/churn_engine.py` et `app/ml/models.py`, lancés
+  depuis `app/services/churn_service.py` quand le manager clique sur
+  « Recalculer les risques » ou importe un CSV sur la page `/dashboard`.
+- D'où viennent les données ? Du fichier CSV joueurs propre à la plateforme
+  (ex : `data/datasets/...csv`).
+- Où va le résultat ? Le tableau nettoyé sert à entraîner les modèles, et les
+  notes finales partent dans la table SQL `player_churn_scores`.
+- En cas de bug, quoi vérifier en premier ? Que le CSV contient bien toutes les
+  colonnes listées dans `required_columns` (avec les bons noms exacts).
+
+Ce que fait ce fichier en 4 étapes :
+1. Passer tous les montants en dollars (USD) pour comparer les plateformes entre elles.
+2. Remplacer les chiffres impossibles (ex : âge = -5 ou 200) par des limites réalistes.
+3. Créer 7 nouveaux indicateurs simples qui parlent mieux au modèle que les chiffres bruts.
+4. Préparer le bloc qui bouche les cases vides (valeurs manquantes) sans jamais tricher.
 """
 
 from __future__ import annotations

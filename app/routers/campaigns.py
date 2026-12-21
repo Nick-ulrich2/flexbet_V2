@@ -1,4 +1,17 @@
-"""Routes de l'IA Stratège : génération de campagnes, édition SMS et exports PDF/Excel."""
+"""Routes de l'IA Stratège : génération de campagnes, édition SMS et exports PDF/Excel.
+
+CONTEXTE DANS LE PROJET :
+- Qui appelle ces routes ? La page `/campaigns` du frontend :
+  - `POST /campaigns/generate` : bouton « Générer la campagne IA ».
+  - `GET /campaigns` : menu déroulant de l'historique des campagnes déjà créées.
+  - `PATCH /campaigns/{id}/sms` : bouton « Enregistrer » quand le marketeur corrige le SMS.
+  - `GET /campaigns/{id}/pdf` et `/excel` : boutons « Télécharger PDF » et « Télécharger Excel ».
+- Où se trouve la logique métier ? Dans `app/services/strategy_service.py` (qui appelle
+  `app/ai/client.py` pour Gemini, `pdf_exporter.py` et `excel_exporter.py`).
+- En cas de bug à la génération, quoi vérifier en premier ? Qu'un modèle churn a déjà
+  été entraîné sur la plateforme, qu'il y a des matchs en base, et que `GEMINI_API_KEY`
+  est valide dans `.env`.
+"""
 
 from __future__ import annotations
 
@@ -17,25 +30,25 @@ from app.services.strategy_service import (
 )
 
 
-def build_campaigns_router(rt: AppRuntime) -> APIRouter:
-    """Crée les endpoints liés aux campagnes CRM générées par Gemini."""
+def build_campaigns_router(app_runtime: AppRuntime) -> APIRouter:
+    """Crée les endpoints des campagnes marketing générées avec Gemini."""
     router = APIRouter(tags=["AI Strategist"])
 
     @router.post("/api/v1/workspace/{slug}/campaigns/generate")
     def workspace_campaign_generate(
         slug: str,
-        req: CampaignGenerateRequest,
+        campaign_request: CampaignGenerateRequest,
         authorization: str | None = Header(default=None),
     ) -> dict[str, Any]:
-        """Génère une nouvelle campagne (plan IA + SMS + PDF + Excel) en FR ou EN."""
-        clean_slug, _payload, _user_out = rt.authorize_workspace(slug, authorization)
+        """Crée une campagne complète (plan d'action IA + SMS + PDF + Excel) en français ou anglais."""
+        platform_slug, _token_data, _connected_user = app_runtime.authorize_workspace(slug, authorization)
         return generate_tenant_campaign(
-            rt.active_db_url,
-            clean_slug,
-            req,
-            generator_fn=rt.strategy_generator_override,
-            exports_root=rt.exports_dir_override,
-            scraper=rt.scraper_override,
+            app_runtime.active_db_url,
+            platform_slug,
+            campaign_request,
+            generator_fn=app_runtime.strategy_generator_override,
+            exports_root=app_runtime.exports_dir_override,
+            scraper=app_runtime.scraper_override,
         )
 
     @router.get("/api/v1/workspace/{slug}/campaigns")
@@ -44,35 +57,51 @@ def build_campaigns_router(rt: AppRuntime) -> APIRouter:
         limit: int = Query(default=20, ge=1, le=100),
         authorization: str | None = Header(default=None),
     ) -> dict[str, Any]:
-        """Liste les dernières campagnes enregistrées pour la marque active."""
-        clean_slug, _payload, _user_out = rt.authorize_workspace(slug, authorization)
-        return list_tenant_campaigns(rt.active_db_url, clean_slug, limit=limit)
+        """Renvoie les dernières campagnes enregistrées pour cette plateforme."""
+        platform_slug, _token_data, _connected_user = app_runtime.authorize_workspace(slug, authorization)
+        return list_tenant_campaigns(app_runtime.active_db_url, platform_slug, limit=limit)
 
     @router.patch("/api/v1/workspace/{slug}/campaigns/{campaign_id}/sms")
     def workspace_campaign_update_sms(
         slug: str,
         campaign_id: str,
-        req: CampaignSmsUpdateRequest,
+        sms_update_request: CampaignSmsUpdateRequest,
         authorization: str | None = Header(default=None),
     ) -> dict[str, Any]:
-        """Sauvegarde les modifications apportées par le marketeur au texte SMS (et met à jour le PDF)."""
-        clean_slug, _payload, _user_out = rt.authorize_workspace(slug, authorization)
-        return update_campaign_sms(rt.active_db_url, clean_slug, campaign_id, req.sms_text)
+        """Enregistre le SMS modifié à la main par le marketeur et régénère le PDF correspondant."""
+        platform_slug, _token_data, _connected_user = app_runtime.authorize_workspace(slug, authorization)
+        return update_campaign_sms(
+            app_runtime.active_db_url,
+            platform_slug,
+            campaign_id,
+            sms_update_request.sms_text,
+        )
 
     def _download_campaign_file(
         slug: str,
         campaign_id: str,
-        kind: Literal["pdf", "excel"],
+        file_kind: Literal["pdf", "excel"],
         authorization: str | None,
     ) -> FileResponse:
-        clean_slug, _payload, _user_out = rt.authorize_workspace(slug, authorization)
-        file_path = get_campaign_export_path(rt.active_db_url, clean_slug, campaign_id, kind=kind)
-        media_type = (
-            "application/pdf"
-            if kind == "pdf"
-            else "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
+        """Fonction commune pour télécharger soit le PDF soit l'Excel d'une campagne."""
+        platform_slug, _token_data, _connected_user = app_runtime.authorize_workspace(slug, authorization)
+        export_file_path = get_campaign_export_path(
+            app_runtime.active_db_url,
+            platform_slug,
+            campaign_id,
+            kind=file_kind,
         )
-        return FileResponse(path=file_path, media_type=media_type, filename=file_path.name)
+
+        if file_kind == "pdf":
+            media_type = "application/pdf"
+        else:
+            media_type = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
+
+        return FileResponse(
+            path=export_file_path,
+            media_type=media_type,
+            filename=export_file_path.name,
+        )
 
     @router.get("/api/v1/workspace/{slug}/campaigns/{campaign_id}/pdf")
     def workspace_campaign_pdf(
@@ -80,7 +109,7 @@ def build_campaigns_router(rt: AppRuntime) -> APIRouter:
         campaign_id: str,
         authorization: str | None = Header(default=None),
     ) -> FileResponse:
-        """Télécharge le cahier des charges PDF d'une campagne."""
+        """Télécharge le cahier des charges PDF de la campagne choisie."""
         return _download_campaign_file(slug, campaign_id, "pdf", authorization)
 
     @router.get("/api/v1/workspace/{slug}/campaigns/{campaign_id}/excel")
@@ -89,7 +118,7 @@ def build_campaigns_router(rt: AppRuntime) -> APIRouter:
         campaign_id: str,
         authorization: str | None = Header(default=None),
     ) -> FileResponse:
-        """Télécharge la liste Excel des joueurs éligibles d'une campagne."""
+        """Télécharge la liste Excel des joueurs contactables (hors Jeu Responsable)."""
         return _download_campaign_file(slug, campaign_id, "excel", authorization)
 
     return router

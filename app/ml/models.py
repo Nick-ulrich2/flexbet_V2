@@ -1,5 +1,16 @@
 """Comparaison de 3 modèles de prédiction de départ (churn) pour garder le meilleur.
 
+CONTEXTE DANS LE PROJET :
+- Qui appelle ce fichier ? `app/ml/churn_engine.py` (étape 4 de l'entraînement ML),
+  lorsque la route `POST /api/v1/workspace/{slug}/churn/train` est appelée.
+- D'où viennent les données ? Du découpage 80 % entraînement / 20 % test fait dans
+  `churn_engine.py` (après suppression des profils en double).
+- Où va le résultat ? Le nom du modèle champion et ses notes (`cv_roc_auc`,
+  `test_roc_auc`, `overfit_gap_auc`, etc.) sont sauvegardés dans la table SQL
+  `model_registry`.
+- En cas de bug, quoi vérifier en premier ? Qu'il y a assez de joueurs partis
+  (churn = 1) ET restés (churn = 0) dans le CSV pour faire la validation croisée.
+
 Comment on choisit le gagnant honnêtement :
 1. On teste les 3 modèles en validation croisée (uniquement sur les données d'entraînement).
 2. On choisit le modèle gagnant et son seuil d'alerte sur cette note de validation croisée.

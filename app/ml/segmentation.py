@@ -1,8 +1,17 @@
 """Classement automatique des joueurs en 4 grands profils (algorithme K-Means).
 
-Le but est simple : regrouper les joueurs qui ont les mêmes habitudes de jeu.
-Comme ça, l'équipe marketing peut envoyer un message adapté à chaque groupe
-(un gros joueur VIP ne reçoit pas le même SMS qu'un joueur occasionnel).
+CONTEXTE DANS LE PROJET :
+- Qui appelle ce fichier ? `app/ml/churn_engine.py` (étape 2 de l'entraînement ML),
+  déclenché depuis la page `/dashboard` (« Recalculer les risques » ou import CSV).
+- D'où viennent les données ? Du tableau déjà nettoyé par `preprocessing.py`.
+- Où va le résultat ? Les colonnes `cluster` (0 à 3) et `persona` (nom métier)
+  sont enregistrées dans `player_churn_scores`, puis utilisées dans le menu
+  déroulant des profils sur `/dashboard` et dans le ciblage de `/campaigns`.
+- En cas de bug, quoi vérifier en premier ? Que les colonnes de `SEGMENT_FEATURES`
+  existent et que le dataset contient au moins 4 joueurs différents.
+
+Le but métier est simple : un gros joueur VIP ne reçoit pas le même SMS qu'un
+joueur occasionnel.
 """
 
 from __future__ import annotations

@@ -1,5 +1,16 @@
 """Client chargé d'appeler Google Gemini et de vérifier la réponse reçue.
 
+CONTEXTE DANS LE PROJET :
+- Qui appelle ce fichier ? `app/services/strategy_service.py`, déclenché quand
+  un marketeur clique sur « Générer la campagne IA » sur la page `/campaigns`
+  (`POST /api/v1/workspace/{slug}/campaigns/generate`).
+- Où va le résultat ? La réponse JSON validée (`MarketingBriefV2`) est enregistrée
+  dans la table SQL `campaigns` puis transformée en PDF, Excel et SMS modifiable.
+- En cas de bug, quoi vérifier en premier ?
+  1. Que `GEMINI_API_KEY` est bien renseignée et valide dans `.env`.
+  2. La connexion Internet / les quotas Google AI Studio (erreur 429 ou 503).
+  3. `GEMINI_TIMEOUT_MS` (25 secondes par défaut) si l'appel met trop de temps.
+
 Pour éviter que l'IA écrive n'importe quoi, on lui impose un format strict (`response_schema`).
 Si le premier modèle est trop lent ou en panne, on passe automatiquement au suivant.
 """
