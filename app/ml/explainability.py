@@ -1,8 +1,10 @@
-"""Traduction des scores ML en niveaux de risque et raisons claires pour l'équipe CRM.
+"""Traduction des scores du modèle en messages simples pour l'équipe marketing.
 
-Un pourcentage brut comme « 78 % » ne suffit pas à un marketeur : ce fichier
-transforme chaque prédiction en étiquette lisible (Faible / Modéré / Critique),
-en fenêtre d'urgence et en 3 motifs concrets.
+Un chiffre comme « 78 % » ne dit pas quoi faire à un marketeur.
+Ce fichier transforme chaque note en :
+- un niveau clair (Faible / Modéré / Critique),
+- une urgence estimée (ex : 0 à 7 jours),
+- jusqu'à 3 raisons faciles à lire pour comprendre pourquoi ce joueur risque de partir.
 """
 
 from __future__ import annotations
@@ -14,89 +16,111 @@ import numpy as np
 import pandas as pd
 
 
-def assign_risk_level(prob_pct: np.ndarray | pd.Series) -> pd.Series:
-    """Range les probabilités (0 à 100 %) dans 3 catégories faciles à lire."""
-    return pd.cut(
-        prob_pct,
+def _get_reason_weight(reason_item: tuple[float, str]) -> float:
+    """Sert à trier les raisons de la plus importante à la moins importante."""
+    weight = reason_item[0]
+    return weight
+
+
+def assign_risk_level(churn_probability_percent: np.ndarray | pd.Series) -> pd.Series:
+    """Range chaque risque (de 0 % à 100 %) dans 3 catégories faciles à lire."""
+    risk_labels = pd.cut(
+        churn_probability_percent,
         bins=[-1.0, 40.0, 70.0, 101.0],
         labels=["Faible", "Modéré", "Critique"],
-    ).astype(str)
+    )
+    return risk_labels.astype(str)
 
 
-def estimate_horizon(prob_pct: float, inactivity_days: float) -> str:
-    """Donne une fenêtre d'urgence indicative selon le risque et les jours d'absence."""
-    if prob_pct >= 75.0 or (prob_pct >= 65.0 and inactivity_days >= 20):
+def estimate_horizon(churn_probability_percent: float, days_without_activity: float) -> str:
+    """Estime dans combien de temps il faut contacter le joueur."""
+    if churn_probability_percent >= 75.0:
         return "Urgent (0-7j estimés)"
-    if prob_pct >= 55.0:
+    if churn_probability_percent >= 65.0 and days_without_activity >= 20:
+        return "Urgent (0-7j estimés)"
+    if churn_probability_percent >= 55.0:
         return "Court terme (7-21j estimés)"
-    if prob_pct >= 40.0:
+    if churn_probability_percent >= 40.0:
         return "Surveillance (21-30j)"
     return "Stable (>30j)"
 
 
-def explain_player_reasons(row: pd.Series, medians: dict[str, float]) -> list[str]:
-    """Liste les 3 signaux les plus parlants qui expliquent le score de ce joueur."""
-    reasons: list[tuple[float, str]] = []
+def explain_player_reasons(player_row: pd.Series, platform_medians: dict[str, float]) -> list[str]:
+    """Trouve les 3 raisons principales qui expliquent le risque de départ d'un joueur."""
+    scored_reasons: list[tuple[float, str]] = []
 
-    inact = float(row["days_since_last_activity"])
-    if inact >= max(14.0, medians["days_since_last_activity"] * 1.4):
-        reasons.append((inact / 10.0, f"Inactivité élevée ({int(round(inact))} jours)"))
+    days_inactive = float(player_row["days_since_last_activity"])
+    inactivity_alert_limit = max(14.0, platform_medians["days_since_last_activity"] * 1.4)
+    if days_inactive >= inactivity_alert_limit:
+        importance_score = days_inactive / 10.0
+        scored_reasons.append((importance_score, f"Inactivité élevée ({int(round(days_inactive))} jours)"))
 
-    fails = int(round(float(row["payment_failures"])))
-    if fails >= 1:
-        reasons.append((float(fails) * 2.5, f"Échecs de paiement ({fails})"))
+    failed_payments_count = int(round(float(player_row["payment_failures"])))
+    if failed_payments_count >= 1:
+        importance_score = float(failed_payments_count) * 2.5
+        scored_reasons.append((importance_score, f"Échecs de paiement ({failed_payments_count})"))
 
-    sat = float(row["satisfaction_score"])
-    if sat <= 5.0:
-        reasons.append(((10.0 - sat) * 0.9, f"Satisfaction faible ({sat:.1f}/10)"))
+    satisfaction_note = float(player_row["satisfaction_score"])
+    if satisfaction_note <= 5.0:
+        importance_score = (10.0 - satisfaction_note) * 0.9
+        scored_reasons.append((importance_score, f"Satisfaction faible ({satisfaction_note:.1f}/10)"))
 
-    tickets = int(round(float(row["support_tickets_raised"])))
-    if tickets >= 2:
-        reasons.append((float(tickets) * 1.1, f"Sollicitations support ({tickets} tickets)"))
+    support_tickets_count = int(round(float(player_row["support_tickets_raised"])))
+    if support_tickets_count >= 2:
+        importance_score = float(support_tickets_count) * 1.1
+        scored_reasons.append((importance_score, f"Sollicitations support ({support_tickets_count} tickets)"))
 
-    sessions = float(row["gaming_sessions_per_week"])
-    if sessions <= max(1.0, medians["gaming_sessions_per_week"] * 0.5):
-        reasons.append((2.0, f"Baisse d'activité ({sessions:.1f} sessions/sem.)"))
+    weekly_sessions_count = float(player_row["gaming_sessions_per_week"])
+    low_activity_limit = max(1.0, platform_medians["gaming_sessions_per_week"] * 0.5)
+    if weekly_sessions_count <= low_activity_limit:
+        scored_reasons.append((2.0, f"Baisse d'activité ({weekly_sessions_count:.1f} sessions/sem.)"))
 
-    roi = float(row["roi_player"])
-    if roi <= -0.5:
-        reasons.append((1.8, "Série de pertes marquée (ROI négatif)"))
+    player_return_rate = float(player_row["roi_player"])
+    if player_return_rate <= -0.5:
+        scored_reasons.append((1.8, "Série de pertes marquée (ROI négatif)"))
 
-    if not reasons:
-        reasons.append((0.5, "Profil comportemental proche de la médiane"))
+    # Si aucun signal grave n'est trouvé, on ajoute une phrase neutre.
+    if len(scored_reasons) == 0:
+        scored_reasons.append((0.5, "Profil comportemental proche de la médiane"))
 
-    reasons.sort(key=lambda item: item[0], reverse=True)
-    return [label for _, label in reasons[:3]]
+    # On trie par importance décroissante et on garde au maximum 3 raisons.
+    scored_reasons.sort(key=_get_reason_weight, reverse=True)
+    top_three_labels: list[str] = []
+    for _weight, label in scored_reasons[:3]:
+        top_three_labels.append(label)
+    return top_three_labels
 
 
-def build_player_score_rows(df: pd.DataFrame, scored_at_utc: str) -> list[dict[str, Any]]:
-    """Transforme le DataFrame noté en liste de dictionnaires prêts à être insérés en base."""
-    medians = {
-        "days_since_last_activity": float(df["days_since_last_activity"].median()),
-        "gaming_sessions_per_week": float(df["gaming_sessions_per_week"].median()),
+def build_player_score_rows(scored_players_table: pd.DataFrame, scored_at_utc: str) -> list[dict[str, Any]]:
+    """Prépare une ligne prête à être enregistrée en base de données pour chaque joueur."""
+    platform_medians = {
+        "days_since_last_activity": float(scored_players_table["days_since_last_activity"].median()),
+        "gaming_sessions_per_week": float(scored_players_table["gaming_sessions_per_week"].median()),
     }
 
-    records: list[dict[str, Any]] = []
-    for _idx, row in df.iterrows():
-        prob_val = float(row["churn_risk_pct"])
-        inact_val = float(row["days_since_last_activity"])
-        rg_flag = str(row.get("responsible_gambling_flag", "No")).strip().lower() == "yes"
-        records.append(
+    database_rows: list[dict[str, Any]] = []
+    for _row_index, player_row in scored_players_table.iterrows():
+        player_churn_percent = float(player_row["churn_risk_pct"])
+        player_inactive_days = float(player_row["days_since_last_activity"])
+        raw_rg_flag = str(player_row.get("responsible_gambling_flag", "No")).strip().lower()
+        is_responsible_gambling_blocked = raw_rg_flag == "yes"
+
+        database_rows.append(
             {
                 "id": f"pcs_{uuid.uuid4().hex[:12]}",
-                "player_ref": str(row["user_id"]),
-                "persona": str(row["persona"]),
-                "risk_level": str(row["risk_level"]),
-                "churn_risk_pct": prob_val,
-                "predicted_horizon": estimate_horizon(prob_val, inact_val),
-                "top_reasons": explain_player_reasons(row, medians),
-                "avg_bet_usd": round(float(row["avg_bet_amount_usd"]), 2),
-                "total_stake_usd": round(float(row["total_stake_usd"]), 2),
-                "days_since_last_activity": int(round(inact_val)),
-                "payment_failures": int(round(float(row["payment_failures"]))),
-                "payment_method": str(row.get("payment_method", "Unknown")),
-                "responsible_gambling_flag": 1 if rg_flag else 0,
+                "player_ref": str(player_row["user_id"]),
+                "persona": str(player_row["persona"]),
+                "risk_level": str(player_row["risk_level"]),
+                "churn_risk_pct": player_churn_percent,
+                "predicted_horizon": estimate_horizon(player_churn_percent, player_inactive_days),
+                "top_reasons": explain_player_reasons(player_row, platform_medians),
+                "avg_bet_usd": round(float(player_row["avg_bet_amount_usd"]), 2),
+                "total_stake_usd": round(float(player_row["total_stake_usd"]), 2),
+                "days_since_last_activity": int(round(player_inactive_days)),
+                "payment_failures": int(round(float(player_row["payment_failures"]))),
+                "payment_method": str(player_row.get("payment_method", "Unknown")),
+                "responsible_gambling_flag": 1 if is_responsible_gambling_blocked else 0,
                 "scored_at_utc": scored_at_utc,
             }
         )
-    return records
+    return database_rows
