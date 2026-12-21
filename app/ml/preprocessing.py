@@ -225,13 +225,7 @@ def prepare_usd_dataframe(raw_players_table: pd.DataFrame) -> pd.DataFrame:
 
 
 def build_churn_preprocessor(scale_numeric: bool = False) -> ColumnTransformer:
-    """Prépare le nettoyage automatique exécuté à l'intérieur du modèle.
-
-    Pourquoi mettre SimpleImputer ici (et pas avant) ?
-    Parce que la médiane et la valeur la plus fréquente sont calculées
-    UNIQUEMENT sur les joueurs d'entraînement (Train), jamais sur le Test.
-    Ainsi, le modèle ne « regarde » jamais les données de Test en avance.
-    """
+    
     all_numeric_columns = NON_NEG_NUM_FEATURES + BOUNDED_NUM_FEATURES + FREE_NUM_FEATURES
 
     # On remplit les cases vides des chiffres par la médiane :
