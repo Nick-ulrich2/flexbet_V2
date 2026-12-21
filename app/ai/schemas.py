@@ -1,4 +1,9 @@
-"""Schémas Pydantic V2 pour l'IA Stratège, les SMS adaptables et la planification email."""
+"""Schémas Pydantic pour encadrer les réponses de l'IA Stratège et valider les requêtes.
+
+Ces classes servent de « contrat » strict : si Gemini oublie un champ, invente
+une structure bizarre ou dépasse la longueur SMS, Pydantic refuse la réponse
+automatiquement avant qu'elle n'arrive dans la base ou à l'écran.
+"""
 
 from __future__ import annotations
 
@@ -8,6 +13,8 @@ from pydantic import BaseModel, Field
 
 
 class MatchRecommendation(BaseModel):
+    """Un match réel issu de The Odds API mis en avant dans le cahier des charges."""
+
     match_label: str = Field(..., description="Ex: Arsenal vs Chelsea")
     competition: str = Field(..., description="Compétition issue du flux sportif légal")
     kickoff_time_utc: str = Field(..., description="Date/heure UTC exacte du match")
@@ -16,6 +23,8 @@ class MatchRecommendation(BaseModel):
 
 
 class SmsCampaignDraft(BaseModel):
+    """Brouillon de SMS prêt à être relu, ajusté et copié par le marketeur."""
+
     sms_text: str = Field(
         ...,
         min_length=10,
@@ -34,12 +43,16 @@ class SmsCampaignDraft(BaseModel):
 
 
 class CampaignKPIs(BaseModel):
+    """Comment l'équipe marketing mesurera si la campagne a réussi."""
+
     primary_metric: str = Field(..., description="Indicateur principal de succès (ex: taux de réactivation 14j)")
     target_horizon_days: int = Field(..., ge=1, le=90, description="Horizon d'évaluation en jours")
     success_criteria: list[str] = Field(..., min_length=1, description="Critères mesurables de succès")
 
 
 class MarketingBriefV2(BaseModel):
+    """Cahier des charges complet renvoyé par Gemini puis exporté en PDF."""
+
     brief_title: str = Field(..., description="Titre exécutif court du cahier des charges")
     brand_name: str = Field(..., description="Nom officiel de la marque cible")
     target_segment: str = Field(..., description="Nom exact du persona ciblé")
@@ -57,6 +70,8 @@ class MarketingBriefV2(BaseModel):
 
 
 class CampaignGenerateRequest(BaseModel):
+    """Paramètres envoyés depuis le formulaire « Nouvelle campagne »."""
+
     target_persona: str = Field(default="ALL", min_length=2, max_length=120)
     risk_scope: Literal["Critique", "Modéré", "at_risk"] = "Critique"
     featured_match_id: str | None = Field(default=None, max_length=120)
@@ -67,10 +82,14 @@ class CampaignGenerateRequest(BaseModel):
 
 
 class CampaignSmsUpdateRequest(BaseModel):
+    """Nouveau texte SMS saisi manuellement par le marketeur."""
+
     sms_text: str = Field(min_length=10, max_length=480)
 
 
 class EmailScheduleCreate(BaseModel):
+    """Création d'un envoi e-mail récurrent."""
+
     recipient_email: str = Field(min_length=5, max_length=160)
     frequency: Literal["daily", "weekly", "monthly"] = "weekly"
     include_pdf: bool = True
@@ -78,5 +97,7 @@ class EmailScheduleCreate(BaseModel):
 
 
 class EmailSendNowRequest(BaseModel):
+    """Demande d'envoi immédiat (test ponctuel ou diffusion aux destinataires actifs)."""
+
     recipient_email: str | None = Field(default=None, max_length=160)
     campaign_id: str | None = Field(default=None, max_length=64)

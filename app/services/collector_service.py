@@ -4,8 +4,6 @@ from __future__ import annotations
 
 import inspect
 import json
-import threading
-import time
 import uuid
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
@@ -13,13 +11,13 @@ from typing import Any
 
 from app.collector.base import BasePlatformScraper, ScrapeBatch
 from app.collector.registry import get_scraper_for_tenant
+from app.core.config import get_settings
+from app.core.state_backend import SharedCache
 from app.db.database import get_connection
 
 _ACTIVE_SPORTS_TTL_S = 1200.0
-_ACTIVE_SPORTS_LOCK = threading.Lock()
-_ACTIVE_SPORTS_CACHE: dict[
-    str, tuple[float, list[dict[str, Any]], dict[str, Any] | None]
-] = {}
+# Cache partagé (Redis en prod multi-workers, mémoire locale sur Windows).
+_ACTIVE_SPORTS_CACHE = SharedCache(redis_url=get_settings().redis_url)
 
 
 class CollectorError(Exception):
@@ -288,17 +286,17 @@ def get_tenant_active_sports_catalog(
     stale_sports: list[dict[str, Any]] = []
 
     if scraper is None:
-        now_mono = time.monotonic()
-        with _ACTIVE_SPORTS_LOCK:
-            hit = _ACTIVE_SPORTS_CACHE.get(adapter_key)
-            if hit is not None:
-                cached_ts, cached_list, hit_quota = hit
-                if (now_mono - cached_ts) < _ACTIVE_SPORTS_TTL_S and cached_list:
-                    raw_sports = cached_list
-                    cached_quota = hit_quota
-                else:
-                    stale_sports = cached_list
-                    cached_quota = hit_quota
+        cached_blob, is_fresh = _ACTIVE_SPORTS_CACHE.get_json(
+            f"sports_catalog:{adapter_key}",
+            allow_stale=True,
+        )
+        if isinstance(cached_blob, dict):
+            cached_list = cached_blob.get("sports") or []
+            cached_quota = cached_blob.get("quota")
+            if is_fresh and cached_list:
+                raw_sports = cached_list
+            else:
+                stale_sports = cached_list
 
     if not raw_sports and hasattr(active_scraper, "fetch_active_sports"):
         fetched = active_scraper.fetch_active_sports(include_outrights=False)
@@ -307,12 +305,11 @@ def get_tenant_active_sports_catalog(
             raw_sports = fetched
             cached_quota = live_quota or cached_quota
             if scraper is None:
-                with _ACTIVE_SPORTS_LOCK:
-                    _ACTIVE_SPORTS_CACHE[adapter_key] = (
-                        time.monotonic(),
-                        fetched,
-                        cached_quota,
-                    )
+                _ACTIVE_SPORTS_CACHE.set_json(
+                    f"sports_catalog:{adapter_key}",
+                    {"sports": fetched, "quota": cached_quota},
+                    ttl_seconds=_ACTIVE_SPORTS_TTL_S,
+                )
         elif stale_sports:
             raw_sports = stale_sports
 

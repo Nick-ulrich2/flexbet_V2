@@ -3,19 +3,18 @@
 from __future__ import annotations
 
 import os
-import threading
 import time
-from collections import defaultdict
 from datetime import datetime, timezone
 from pathlib import Path
 
-from app.core.config import Settings
+from app.core.config import Settings, get_settings
 from app.core.security import (
     create_access_token,
     decode_access_token,
     hash_password,
     verify_password,
 )
+from app.core.state_backend import DistributedRateLimiter
 from app.db.database import get_connection
 from app.schemas.auth import LoginRequest, TokenResponse, UserOut
 
@@ -30,42 +29,27 @@ class AuthError(Exception):
 
 
 class _LoginRateLimiter:
-    """Protection anti brute-force en mémoire par (client_ip, email)."""
+    """Protection anti brute-force déléguée à Redis (multi-serveurs) ou RAM (local)."""
 
     def __init__(self, max_failures: int = 10, window_seconds: int = 300) -> None:
-        self.max_failures = max_failures
-        self.window_seconds = window_seconds
-        self._failures: dict[str, list[float]] = defaultdict(list)
-        self._lock = threading.Lock()
-
-    def _prune(self, key: str, now: float) -> list[float]:
-        cutoff = now - self.window_seconds
-        recent = [ts for ts in self._failures[key] if ts >= cutoff]
-        if recent:
-            self._failures[key] = recent
-        else:
-            self._failures.pop(key, None)
-        return recent
+        self._backend = DistributedRateLimiter(
+            max_failures=max_failures,
+            window_seconds=window_seconds,
+            redis_url=get_settings().redis_url,
+        )
 
     def check(self, key: str) -> None:
-        now = time.monotonic()
-        with self._lock:
-            if len(self._prune(key, now)) >= self.max_failures:
-                raise AuthError(
-                    "Trop de tentatives de connexion échouées. Réessayez dans quelques minutes.",
-                    status_code=429,
-                )
+        if self._backend.is_blocked(key):
+            raise AuthError(
+                "Trop de tentatives de connexion échouées. Réessayez dans quelques minutes.",
+                status_code=429,
+            )
 
     def record_failure(self, key: str) -> None:
-        now = time.monotonic()
-        with self._lock:
-            recent = self._prune(key, now)
-            recent.append(now)
-            self._failures[key] = recent
+        self._backend.record_failure(key)
 
     def reset(self, key: str) -> None:
-        with self._lock:
-            self._failures.pop(key, None)
+        self._backend.reset(key)
 
 
 LOGIN_RATE_LIMITER = _LoginRateLimiter()
