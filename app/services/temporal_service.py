@@ -1,4 +1,12 @@
-"""Service du démonstrateur temporel 2–3 semaines (player_events + model_registry)."""
+"""Service du démonstrateur temporel 2–3 semaines (fenêtre 21 jours → horizon 21 jours).
+
+CONTEXTE DANS LE PROJET :
+- Qui appelle ce fichier ? Les routes `/churn/temporal/*` dans `app/routers/churn.py`.
+- Rôle : preuve d'architecture prête pour de vrais logs horodatés (`player_events`),
+  en générant des séquences datées de démonstration et en stockant le modèle dans
+  `model_registry`.
+- En cas d'erreur, vérifier qu'un dataset CSV joueur existe pour la marque cible.
+"""
 
 from __future__ import annotations
 

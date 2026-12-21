@@ -21,6 +21,21 @@ from typing import Any
 from app.core.config import Settings
 from app.services.auth_service import AuthError, get_current_user_from_header
 
+# Nom du cookie HttpOnly posé lors de la connexion pour protéger la session côté navigateur.
+AUTH_COOKIE_NAME = "koraiq_access_token"
+
+
+def resolve_auth_header(
+    authorization: str | None,
+    cookie_token: str | None,
+) -> str | None:
+    """Accepte soit l'en-tête `Authorization: Bearer ...`, soit le cookie HttpOnly sécurisé."""
+    if authorization and authorization.strip():
+        return authorization
+    if cookie_token and cookie_token.strip():
+        return f"Bearer {cookie_token.strip()}"
+    return None
+
 
 @dataclass
 class AppRuntime:
@@ -37,13 +52,19 @@ class AppRuntime:
     # Limite de sécurité pour éviter qu'un upload géant ne sature le serveur.
     max_csv_upload_bytes: int = 10 * 1024 * 1024
 
-    def authorize_workspace(self, slug: str, authorization: str | None) -> tuple[str, dict[str, Any], Any]:
+    def authorize_workspace(
+        self,
+        slug: str,
+        authorization: str | None,
+        cookie_token: str | None = None,
+    ) -> tuple[str, dict[str, Any], Any]:
         """Vérifie le jeton de connexion et bloque tout accès à une autre plateforme."""
         normalized_platform_slug = slug.strip().lower()
+        effective_auth_header = resolve_auth_header(authorization, cookie_token)
 
         connected_user, decoded_token_data = get_current_user_from_header(
             self.active_db_url,
-            authorization,
+            effective_auth_header,
             self.settings,
         )
 

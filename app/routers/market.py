@@ -17,11 +17,11 @@ from __future__ import annotations
 
 from typing import Any
 
-from fastapi import APIRouter, Header, Query
+from fastapi import APIRouter, Cookie, Header, Query
 from fastapi.concurrency import run_in_threadpool
 from fastapi.responses import JSONResponse
 
-from app.routers.deps import AppRuntime
+from app.routers.deps import AUTH_COOKIE_NAME, AppRuntime
 from app.services.collector_service import (
     get_tenant_active_sports_catalog,
     get_tenant_market_snapshot,
@@ -45,9 +45,10 @@ def build_market_router(app_runtime: AppRuntime) -> APIRouter:
         sport_key: str | None = Query(default=None),
         async_run: bool = Query(default=False, alias="async"),
         authorization: str | None = Header(default=None),
+        cookie_token: str | None = Cookie(default=None, alias=AUTH_COOKIE_NAME),
     ) -> JSONResponse:
         """Récupère les matchs depuis The Odds API (immédiatement ou en tâche de fond si `async=true`)."""
-        platform_slug, _token_data, _connected_user = app_runtime.authorize_workspace(slug, authorization)
+        platform_slug, _token_data, _connected_user = app_runtime.authorize_workspace(slug, authorization, cookie_token)
 
         # Mode asynchrone : on répond tout de suite (202) et la collecte tourne en arrière-plan.
         if async_run:
@@ -75,9 +76,10 @@ def build_market_router(app_runtime: AppRuntime) -> APIRouter:
     def workspace_scrape_jobs(
         slug: str,
         authorization: str | None = Header(default=None),
+        cookie_token: str | None = Cookie(default=None, alias=AUTH_COOKIE_NAME),
     ) -> dict[str, Any]:
         """Renvoie l'historique des synchronisations lancées en arrière-plan."""
-        platform_slug, _token_data, _connected_user = app_runtime.authorize_workspace(slug, authorization)
+        platform_slug, _token_data, _connected_user = app_runtime.authorize_workspace(slug, authorization, cookie_token)
         jobs_list = list_scrape_jobs(app_runtime.active_db_url, platform_slug)
         return {"tenant_slug": platform_slug, "jobs": jobs_list}
 
@@ -86,9 +88,10 @@ def build_market_router(app_runtime: AppRuntime) -> APIRouter:
         slug: str,
         job_id: str,
         authorization: str | None = Header(default=None),
+        cookie_token: str | None = Cookie(default=None, alias=AUTH_COOKIE_NAME),
     ) -> dict[str, Any]:
         """Renvoie le statut exact (`pending`, `running`, `done`, `failed`) d'une tâche."""
-        platform_slug, _token_data, _connected_user = app_runtime.authorize_workspace(slug, authorization)
+        platform_slug, _token_data, _connected_user = app_runtime.authorize_workspace(slug, authorization, cookie_token)
         return get_scrape_job(app_runtime.active_db_url, platform_slug, job_id)
 
     @router.get("/api/v1/workspace/{slug}/market")
@@ -97,9 +100,10 @@ def build_market_router(app_runtime: AppRuntime) -> APIRouter:
         limit: int = Query(default=100, ge=1, le=2000),
         offset: int = Query(default=0, ge=0),
         authorization: str | None = Header(default=None),
+        cookie_token: str | None = Cookie(default=None, alias=AUTH_COOKIE_NAME),
     ) -> dict[str, Any]:
         """Renvoie les matchs enregistrés en base avec leurs dernières cotes 1 / X / 2 et scores."""
-        platform_slug, _token_data, _connected_user = app_runtime.authorize_workspace(slug, authorization)
+        platform_slug, _token_data, _connected_user = app_runtime.authorize_workspace(slug, authorization, cookie_token)
         return get_tenant_market_snapshot(
             app_runtime.active_db_url,
             platform_slug,
@@ -111,9 +115,10 @@ def build_market_router(app_runtime: AppRuntime) -> APIRouter:
     async def workspace_market_sports(
         slug: str,
         authorization: str | None = Header(default=None),
+        cookie_token: str | None = Cookie(default=None, alias=AUTH_COOKIE_NAME),
     ) -> dict[str, Any]:
         """Renvoie la liste des compétitions actives (mise en cache 20 min pour économiser les crédits)."""
-        platform_slug, _token_data, _connected_user = app_runtime.authorize_workspace(slug, authorization)
+        platform_slug, _token_data, _connected_user = app_runtime.authorize_workspace(slug, authorization, cookie_token)
         return await run_in_threadpool(
             get_tenant_active_sports_catalog,
             app_runtime.active_db_url,

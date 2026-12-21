@@ -1,4 +1,13 @@
-"""Gestion asynchrone des tâches de collecte en arrière-plan (Voie Rapide / Complète)."""
+"""Gestion asynchrone des tâches de collecte sportive en arrière-plan.
+
+CONTEXTE DANS LE PROJET :
+- Qui appelle ce fichier ? `app/routers/market.py` quand `async=true` est passé à
+  `POST /scrape` ou lors de la lecture de `/scrape/jobs`, et `app/main.py` au
+  démarrage (`recover_interrupted_jobs`).
+- Table SQL lue / écrite : `scrape_jobs`.
+- En cas de job bloqué à `running`, quoi vérifier ? Les logs serveur ou l'âge de
+  `started_at_utc` (en prod, les jobs de plus de 15 min sont fermés automatiquement).
+"""
 
 from __future__ import annotations
 

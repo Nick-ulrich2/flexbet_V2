@@ -17,11 +17,11 @@ from __future__ import annotations
 
 from typing import Any, Literal
 
-from fastapi import APIRouter, Header, Query
+from fastapi import APIRouter, Cookie, Header, Query
 from fastapi.responses import FileResponse
 
 from app.ai.schemas import CampaignGenerateRequest, CampaignSmsUpdateRequest
-from app.routers.deps import AppRuntime
+from app.routers.deps import AUTH_COOKIE_NAME, AppRuntime
 from app.services.strategy_service import (
     generate_tenant_campaign,
     get_campaign_export_path,
@@ -39,9 +39,10 @@ def build_campaigns_router(app_runtime: AppRuntime) -> APIRouter:
         slug: str,
         campaign_request: CampaignGenerateRequest,
         authorization: str | None = Header(default=None),
+        cookie_token: str | None = Cookie(default=None, alias=AUTH_COOKIE_NAME),
     ) -> dict[str, Any]:
         """Crée une campagne complète (plan d'action IA + SMS + PDF + Excel) en français ou anglais."""
-        platform_slug, _token_data, _connected_user = app_runtime.authorize_workspace(slug, authorization)
+        platform_slug, _token_data, _connected_user = app_runtime.authorize_workspace(slug, authorization, cookie_token)
         return generate_tenant_campaign(
             app_runtime.active_db_url,
             platform_slug,
@@ -56,9 +57,10 @@ def build_campaigns_router(app_runtime: AppRuntime) -> APIRouter:
         slug: str,
         limit: int = Query(default=20, ge=1, le=100),
         authorization: str | None = Header(default=None),
+        cookie_token: str | None = Cookie(default=None, alias=AUTH_COOKIE_NAME),
     ) -> dict[str, Any]:
         """Renvoie les dernières campagnes enregistrées pour cette plateforme."""
-        platform_slug, _token_data, _connected_user = app_runtime.authorize_workspace(slug, authorization)
+        platform_slug, _token_data, _connected_user = app_runtime.authorize_workspace(slug, authorization, cookie_token)
         return list_tenant_campaigns(app_runtime.active_db_url, platform_slug, limit=limit)
 
     @router.patch("/api/v1/workspace/{slug}/campaigns/{campaign_id}/sms")
@@ -67,9 +69,10 @@ def build_campaigns_router(app_runtime: AppRuntime) -> APIRouter:
         campaign_id: str,
         sms_update_request: CampaignSmsUpdateRequest,
         authorization: str | None = Header(default=None),
+        cookie_token: str | None = Cookie(default=None, alias=AUTH_COOKIE_NAME),
     ) -> dict[str, Any]:
         """Enregistre le SMS modifié à la main par le marketeur et régénère le PDF correspondant."""
-        platform_slug, _token_data, _connected_user = app_runtime.authorize_workspace(slug, authorization)
+        platform_slug, _token_data, _connected_user = app_runtime.authorize_workspace(slug, authorization, cookie_token)
         return update_campaign_sms(
             app_runtime.active_db_url,
             platform_slug,
@@ -82,9 +85,10 @@ def build_campaigns_router(app_runtime: AppRuntime) -> APIRouter:
         campaign_id: str,
         file_kind: Literal["pdf", "excel"],
         authorization: str | None,
+        cookie_token: str | None,
     ) -> FileResponse:
         """Fonction commune pour télécharger soit le PDF soit l'Excel d'une campagne."""
-        platform_slug, _token_data, _connected_user = app_runtime.authorize_workspace(slug, authorization)
+        platform_slug, _token_data, _connected_user = app_runtime.authorize_workspace(slug, authorization, cookie_token)
         export_file_path = get_campaign_export_path(
             app_runtime.active_db_url,
             platform_slug,
@@ -108,17 +112,19 @@ def build_campaigns_router(app_runtime: AppRuntime) -> APIRouter:
         slug: str,
         campaign_id: str,
         authorization: str | None = Header(default=None),
+        cookie_token: str | None = Cookie(default=None, alias=AUTH_COOKIE_NAME),
     ) -> FileResponse:
         """Télécharge le cahier des charges PDF de la campagne choisie."""
-        return _download_campaign_file(slug, campaign_id, "pdf", authorization)
+        return _download_campaign_file(slug, campaign_id, "pdf", authorization, cookie_token)
 
     @router.get("/api/v1/workspace/{slug}/campaigns/{campaign_id}/excel")
     def workspace_campaign_excel(
         slug: str,
         campaign_id: str,
         authorization: str | None = Header(default=None),
+        cookie_token: str | None = Cookie(default=None, alias=AUTH_COOKIE_NAME),
     ) -> FileResponse:
         """Télécharge la liste Excel des joueurs contactables (hors Jeu Responsable)."""
-        return _download_campaign_file(slug, campaign_id, "excel", authorization)
+        return _download_campaign_file(slug, campaign_id, "excel", authorization, cookie_token)
 
     return router

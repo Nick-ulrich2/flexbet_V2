@@ -17,11 +17,11 @@ from __future__ import annotations
 
 from typing import Any
 
-from fastapi import APIRouter, Header
+from fastapi import APIRouter, Cookie, Header
 from fastapi.responses import FileResponse
 
 from app.ai.schemas import EmailScheduleCreate, EmailSendNowRequest
-from app.routers.deps import AppRuntime
+from app.routers.deps import AUTH_COOKIE_NAME, AppRuntime
 from app.services.email_service import (
     create_email_schedule,
     delete_email_schedule,
@@ -39,9 +39,10 @@ def build_emails_router(app_runtime: AppRuntime) -> APIRouter:
     def workspace_email_schedules_list(
         slug: str,
         authorization: str | None = Header(default=None),
+        cookie_token: str | None = Cookie(default=None, alias=AUTH_COOKIE_NAME),
     ) -> dict[str, Any]:
         """Liste les règles d'envoi automatique et indique si l'envoi SMTP réel est configuré."""
-        platform_slug, _token_data, _connected_user = app_runtime.authorize_workspace(slug, authorization)
+        platform_slug, _token_data, _connected_user = app_runtime.authorize_workspace(slug, authorization, cookie_token)
         return list_email_schedules(
             app_runtime.active_db_url,
             platform_slug,
@@ -53,9 +54,10 @@ def build_emails_router(app_runtime: AppRuntime) -> APIRouter:
         slug: str,
         schedule_request: EmailScheduleCreate,
         authorization: str | None = Header(default=None),
+        cookie_token: str | None = Cookie(default=None, alias=AUTH_COOKIE_NAME),
     ) -> dict[str, Any]:
         """Ajoute un nouveau destinataire automatique pour la plateforme active."""
-        platform_slug, _token_data, _connected_user = app_runtime.authorize_workspace(slug, authorization)
+        platform_slug, _token_data, _connected_user = app_runtime.authorize_workspace(slug, authorization, cookie_token)
         return create_email_schedule(
             app_runtime.active_db_url,
             platform_slug,
@@ -67,9 +69,10 @@ def build_emails_router(app_runtime: AppRuntime) -> APIRouter:
         slug: str,
         schedule_id: str,
         authorization: str | None = Header(default=None),
+        cookie_token: str | None = Cookie(default=None, alias=AUTH_COOKIE_NAME),
     ) -> dict[str, Any]:
         """Supprime une règle d'envoi appartenant à la plateforme active."""
-        platform_slug, _token_data, _connected_user = app_runtime.authorize_workspace(slug, authorization)
+        platform_slug, _token_data, _connected_user = app_runtime.authorize_workspace(slug, authorization, cookie_token)
         return delete_email_schedule(app_runtime.active_db_url, platform_slug, schedule_id)
 
     @router.post("/api/v1/workspace/{slug}/email-schedules/send-now")
@@ -77,9 +80,10 @@ def build_emails_router(app_runtime: AppRuntime) -> APIRouter:
         slug: str,
         send_now_request: EmailSendNowRequest | None = None,
         authorization: str | None = Header(default=None),
+        cookie_token: str | None = Cookie(default=None, alias=AUTH_COOKIE_NAME),
     ) -> dict[str, Any]:
         """Envoie la campagne tout de suite (soit vers une adresse test, soit à tous les inscrits)."""
-        platform_slug, _token_data, _connected_user = app_runtime.authorize_workspace(slug, authorization)
+        platform_slug, _token_data, _connected_user = app_runtime.authorize_workspace(slug, authorization, cookie_token)
         effective_request = send_now_request or EmailSendNowRequest()
 
         return send_tenant_campaign_email(
@@ -96,9 +100,10 @@ def build_emails_router(app_runtime: AppRuntime) -> APIRouter:
         slug: str,
         filename: str,
         authorization: str | None = Header(default=None),
+        cookie_token: str | None = Cookie(default=None, alias=AUTH_COOKIE_NAME),
     ) -> FileResponse:
         """Permet de télécharger un fichier `.eml` d'aperçu créé localement quand SMTP est absent."""
-        platform_slug, _token_data, _connected_user = app_runtime.authorize_workspace(slug, authorization)
+        platform_slug, _token_data, _connected_user = app_runtime.authorize_workspace(slug, authorization, cookie_token)
         preview_eml_path = get_email_eml_path(
             app_runtime.active_db_url,
             platform_slug,

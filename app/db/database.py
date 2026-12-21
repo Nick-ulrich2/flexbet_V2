@@ -15,6 +15,9 @@ from sqlalchemy.pool import NullPool
 
 from app.core.config import PROJECT_ROOT, normalize_database_url
 
+# Note technique : les identifiants internes `ten_primebet_zw` et `ten_wandabet` sont
+# volontairement figés pour ne pas casser les clés étrangères ni les données déjà en base
+# (y compris Plateforme Bet 2). Seuls les noms affichés (`name`, `slug`) sont utilisés en UI.
 DEFAULT_TENANTS = [
     {
         "id": "ten_primebet_zw",

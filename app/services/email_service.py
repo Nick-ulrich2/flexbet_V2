@@ -1,4 +1,12 @@
-"""Service d'envoi et de planification des e-mails marketing par marque (SMTP + repli .eml)."""
+"""Service d'envoi et de planification des e-mails marketing par marque (SMTP + repli .eml).
+
+CONTEXTE DANS LE PROJET :
+- Qui appelle ce fichier ? `app/routers/emails.py` (page `/emails`), `app/main.py`
+  (boucle toutes les 15 min) et `scripts/run_scheduler.py` (mode multi-workers).
+- Ce qu'il lit / écrit : tables SQL `email_schedules` + `campaigns`, pièces jointes
+  PDF / Excel dans `data/exports/`, et envoi via SMTP (ou archive `.eml` si SMTP vide).
+- En cas de doublon ou d'échec, chaque destinataire est isolé et commité individuellement.
+"""
 
 from __future__ import annotations
 

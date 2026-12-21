@@ -1,4 +1,14 @@
-"""Service multi-marques d'IA Stratège V2 : contexte SQL, Gemini, PDF & Excel."""
+"""Service multi-marques d'IA Stratège V2 : contexte SQL, Gemini, PDF & Excel.
+
+CONTEXTE DANS LE PROJET :
+- Qui appelle ce fichier ? `app/routers/campaigns.py` (page `/campaigns`).
+- Ce qu'il assemble :
+  1. Les chiffres réels SQL (`churn_service.py`) + matchs réels (`collector_service.py`).
+  2. L'appel à Google Gemini (`app/ai/client.py`) avec garde-fous anti-hallucination.
+  3. La génération du cahier des charges PDF (`pdf_exporter.py`) et Excel (`excel_exporter.py`).
+- En cas de blocage, vérifier qu'un modèle churn est entraîné, que des matchs existent
+  et que `GEMINI_API_KEY` est valide dans `.env`.
+"""
 
 from __future__ import annotations
 

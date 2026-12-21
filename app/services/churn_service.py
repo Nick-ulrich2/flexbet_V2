@@ -1,4 +1,13 @@
-"""Service de persistance et requête des scores Churn & Personas cloisonné par marque."""
+"""Service de persistance et requête des scores Churn & Personas cloisonné par marque.
+
+CONTEXTE DANS LE PROJET :
+- Qui appelle ce fichier ? `app/routers/churn.py` (toutes les actions de `/dashboard`)
+  et `app/services/strategy_service.py` (pour récupérer les cibles exactes d'une campagne).
+- Ce qu'il lit / écrit : fichiers CSV dans `data/uploads/` ou `data/seeds/`, modèles
+  `.joblib` dans `models/`, et tables SQL `model_registry` + `player_churn_scores`.
+- En cas d'erreur 404 ou 400, vérifier qu'un CSV valide a été importé et contient bien
+  les colonnes attendues par `app/ml/preprocessing.py`.
+"""
 
 from __future__ import annotations
 

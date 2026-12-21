@@ -116,15 +116,31 @@ def create_app(
         lifespan=lifespan,
     )
 
-    # Autorise le frontend Next.js (ex : port 3000) à appeler cette API (port 8000).
+    # Autorise le frontend Next.js (ex : port 3000) à appeler cette API avec cookies HttpOnly.
     fastapi_instance.add_middleware(
         CORSMiddleware,
         allow_origins=active_settings.cors_origins,
+        allow_credentials=True,
         allow_methods=["*"],
         allow_headers=["*"],
     )
     # Compresse les grosses réponses JSON (ex : 700 matchs) pour accélérer l'affichage.
     fastapi_instance.add_middleware(GZipMiddleware, minimum_size=1024)
+
+    # En-têtes HTTP de sécurité standards (anti-clickjacking, anti-MIME-sniffing, vie privée).
+    @fastapi_instance.middleware("http")
+    async def _security_headers_middleware(http_request: Request, call_next):
+        response = await call_next(http_request)
+        response.headers.setdefault("X-Content-Type-Options", "nosniff")
+        response.headers.setdefault("X-Frame-Options", "DENY")
+        response.headers.setdefault("Referrer-Policy", "strict-origin-when-cross-origin")
+        response.headers.setdefault("Permissions-Policy", "camera=(), microphone=(), geolocation=()")
+        if active_settings.app_env == "production":
+            response.headers.setdefault(
+                "Strict-Transport-Security",
+                "max-age=31536000; includeSubDomains",
+            )
+        return response
 
     # Transforme nos erreurs métier (connexion refusée, API sportive KO) en réponses JSON propres.
     @fastapi_instance.exception_handler(AuthError)

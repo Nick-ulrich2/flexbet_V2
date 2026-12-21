@@ -8,14 +8,14 @@
  * - Comment marche « Se souvenir de moi » ?
  *   - Coché → `localStorage` (reste connecté même si tu fermes le navigateur).
  *   - Non coché → `sessionStorage` (déconnecté dès que tu fermes l'onglet).
- * - En cas de renvoi immédiat vers `/login`, quoi vérifier ? Que la clé
- *   `flexbet_v2_session` contient bien `token`, `user.tenant_slug` et `tenant.slug`.
+ * - Migration transparente : si une ancienne clé `flexbet_v2_session` existe encore,
+ *   `readSession()` la recopie automatiquement vers `koraiq_session` sans déconnecter.
  */
 
 import type { AuthUser, Tenant } from "./types";
 
-// Ne pas renommer cette clé pour ne pas déconnecter les sessions locales existantes.
-const SESSION_STORAGE_KEY = "flexbet_v2_session";
+const SESSION_STORAGE_KEY = "koraiq_session";
+const LEGACY_SESSION_STORAGE_KEY = "flexbet_v2_session";
 
 export interface StoredSession {
   token: string;
@@ -40,6 +40,8 @@ export function saveSession(session: StoredSession, rememberMe?: boolean): void 
       window.sessionStorage.setItem(SESSION_STORAGE_KEY, serializedSession);
       window.localStorage.removeItem(SESSION_STORAGE_KEY);
     }
+    window.localStorage.removeItem(LEGACY_SESSION_STORAGE_KEY);
+    window.sessionStorage.removeItem(LEGACY_SESSION_STORAGE_KEY);
   } catch {
     // Ignore les erreurs si le navigateur bloque le stockage (ex : navigation privée stricte).
   }
@@ -51,9 +53,18 @@ export function readSession(): StoredSession | null {
   }
 
   try {
-    const storedJsonText =
+    let storedJsonText =
       window.sessionStorage.getItem(SESSION_STORAGE_KEY) ||
       window.localStorage.getItem(SESSION_STORAGE_KEY);
+
+    let cameFromLegacyKey = false;
+    if (!storedJsonText) {
+      const legacySession = window.sessionStorage.getItem(LEGACY_SESSION_STORAGE_KEY);
+      const legacyLocal = window.localStorage.getItem(LEGACY_SESSION_STORAGE_KEY);
+      storedJsonText = legacySession || legacyLocal;
+      cameFromLegacyKey = Boolean(storedJsonText);
+    }
+
     if (!storedJsonText) {
       return null;
     }
@@ -67,7 +78,11 @@ export function readSession(): StoredSession | null {
       return null;
     }
 
-    return parsedSession as StoredSession;
+    const validSession = parsedSession as StoredSession;
+    if (cameFromLegacyKey) {
+      saveSession(validSession, validSession.rememberMe);
+    }
+    return validSession;
   } catch {
     return null;
   }
@@ -81,6 +96,8 @@ export function clearSession(): void {
   try {
     window.localStorage.removeItem(SESSION_STORAGE_KEY);
     window.sessionStorage.removeItem(SESSION_STORAGE_KEY);
+    window.localStorage.removeItem(LEGACY_SESSION_STORAGE_KEY);
+    window.sessionStorage.removeItem(LEGACY_SESSION_STORAGE_KEY);
   } catch {
     // Ignore les erreurs de stockage navigateur.
   }

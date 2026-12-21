@@ -80,6 +80,7 @@ async function apiRequest<T>(path: string, requestOptions: RequestInit = {}): Pr
     response = await fetch(`${API_BASE_URL}${path}`, {
       ...requestOptions,
       headers,
+      credentials: "include",
       cache: "no-store",
     });
   } catch {
@@ -283,6 +284,7 @@ export async function downloadTargetsCsv(
   try {
     response = await fetch(url, {
       method: "GET",
+      credentials: "include",
       headers: { Authorization: `Bearer ${token}` },
     });
   } catch {
@@ -434,6 +436,7 @@ export async function downloadCampaignExport(
   try {
     response = await fetch(url, {
       method: "GET",
+      credentials: "include",
       headers: {
         Authorization: `Bearer ${token}`,
       },
@@ -551,6 +554,7 @@ export async function downloadEmailPreviewEml(
   try {
     response = await fetch(url, {
       method: "GET",
+      credentials: "include",
       headers: {
         Authorization: `Bearer ${token}`,
       },

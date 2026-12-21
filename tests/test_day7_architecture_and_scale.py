@@ -9,10 +9,14 @@ from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from unittest.mock import patch
 
+from fastapi.testclient import TestClient
+
 from app.core.config import Settings
 from app.core.state_backend import DistributedRateLimiter, SharedCache
 from app.db.database import _prepare_sql_and_params, get_connection, init_database
 from app.main import create_app
+from app.routers.deps import AUTH_COOKIE_NAME
+from app.services.auth_service import seed_default_users
 from app.ml.churn_engine import (
     CHURN_FEATURES,
     EUR_TO_USD,
@@ -242,6 +246,51 @@ class TestDay7ArchitectureAndScale(unittest.TestCase):
                 }
             self.assertEqual(rows["sch_ok"], now_iso)
             self.assertIsNone(rows["sch_fail"])
+
+    def test_security_headers_and_httponly_cookie_auth_flow(self) -> None:
+        with tempfile.TemporaryDirectory() as tmpdir:
+            db_url = f"sqlite:///{(Path(tmpdir) / 'sec.db').as_posix()}"
+            init_database(db_url)
+            seed_default_users(db_url)
+            asgi_app = create_app(database_url=db_url, enable_scheduler=False)
+
+            with TestClient(asgi_app) as client:
+                health_resp = client.get("/health")
+                self.assertEqual(health_resp.status_code, 200)
+                self.assertEqual(health_resp.headers.get("x-content-type-options"), "nosniff")
+                self.assertEqual(health_resp.headers.get("x-frame-options"), "DENY")
+                self.assertEqual(
+                    health_resp.headers.get("referrer-policy"),
+                    "strict-origin-when-cross-origin",
+                )
+
+                login_resp = client.post(
+                    "/api/v1/auth/login",
+                    json={
+                        "tenant_slug": "plateforme-bet-1",
+                        "email": "manager@bet-platform-1.local",
+                        "password": "BetPlat1#2026",
+                    },
+                )
+                self.assertEqual(login_resp.status_code, 200)
+                set_cookie = (login_resp.headers.get("set-cookie") or "").lower()
+                self.assertIn(f"{AUTH_COOKIE_NAME}=", set_cookie)
+                self.assertIn("httponly", set_cookie)
+                self.assertIn("samesite=lax", set_cookie)
+
+                # Les routes protégées doivent fonctionner avec le SEUL cookie HttpOnly (sans en-tête Authorization).
+                me_resp = client.get("/api/v1/auth/me")
+                self.assertEqual(me_resp.status_code, 200)
+                self.assertEqual(me_resp.json()["tenant_slug"], "plateforme-bet-1")
+
+                ctx_resp = client.get("/api/v1/workspace/plateforme-bet-1/context")
+                self.assertEqual(ctx_resp.status_code, 200)
+
+                logout_resp = client.post("/api/v1/auth/logout")
+                self.assertEqual(logout_resp.status_code, 200)
+
+                after_logout = client.get("/api/v1/auth/me")
+                self.assertEqual(after_logout.status_code, 401)
 
 
 if __name__ == "__main__":

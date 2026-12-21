@@ -19,12 +19,12 @@ import json
 import uuid
 from typing import Any
 
-from fastapi import APIRouter, Header
+from fastapi import APIRouter, Cookie, Header
 from sqlalchemy.exc import IntegrityError
 
 from app.core.security import hash_password
 from app.db.database import get_connection
-from app.routers.deps import AppRuntime
+from app.routers.deps import AUTH_COOKIE_NAME, AppRuntime, resolve_auth_header
 from app.schemas.tenant import TenantCreate, TenantOut
 from app.services.auth_service import AuthError, get_current_user_from_header
 from app.services.collector_service import CollectorError
@@ -71,11 +71,13 @@ def build_tenants_router(app_runtime: AppRuntime) -> APIRouter:
     def create_tenant(
         payload: TenantCreate,
         authorization: str | None = Header(default=None),
+        cookie_token: str | None = Cookie(default=None, alias=AUTH_COOKIE_NAME),
     ) -> dict[str, Any]:
         """Crée une nouvelle plateforme (et son manager si fourni). Réservé à l'admin groupe."""
+        effective_auth_header = resolve_auth_header(authorization, cookie_token)
         connected_user, _token_data = get_current_user_from_header(
             app_runtime.active_db_url,
-            authorization,
+            effective_auth_header,
             app_runtime.settings,
         )
         if connected_user.role != "group_admin":
