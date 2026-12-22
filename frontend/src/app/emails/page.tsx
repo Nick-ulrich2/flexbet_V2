@@ -1,5 +1,16 @@
 "use client";
 
+/**
+ * CONTEXTE DE LA PAGE `/emails` (Rapports automatiques par e-mail) :
+ * - Ce que fait le manager : inscrit les destinataires qui doivent recevoir les PDF
+ *   et Excel (quotidien / hebdomadaire / mensuel), ou lance un envoi immédiat.
+ * - Routes backend appelées :
+ *   - `GET/POST/DELETE /workspace/{slug}/email-schedules`
+ *   - `POST /workspace/{slug}/email-schedules/send-now`
+ *   - `GET /workspace/{slug}/email-schedules/eml/{filename}` (aperçu local si SMTP vide).
+ * - Si les mails partent en mode `.eml` local, renseigner les variables `SMTP_*` dans `.env`.
+ */
+
 import { useRouter } from "next/navigation";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import {
@@ -9,12 +20,11 @@ import {
   FileSpreadsheet,
   FileText,
   Loader2,
-  Mail,
   Plus,
   Send,
-  Trash2,
 } from "lucide-react";
 
+import { EmailSchedulesList } from "@/components/emails/EmailSchedulesList";
 import { AppShell } from "@/components/layout/AppShell";
 import {
   ApiError,
@@ -676,71 +686,14 @@ export default function EmailsPage() {
 
         {/* Droite */}
         <div className="space-y-6 xl:col-span-7">
-          <section className="rounded-2xl border border-[#E5E7EB] bg-white p-5 sm:p-6 shadow-[0_1px_3px_rgba(18,18,21,0.04)]">
-            <h2 className="font-serif text-xl font-semibold text-[#121215]">
-              {t("Destinataires programmés", "Scheduled recipients")} ({schedules.length})
-            </h2>
-
-            {loading ? (
-              <div className="mt-4 space-y-2.5">
-                <div className="h-14 animate-pulse rounded-xl bg-[#F3F4F6]" />
-                <div className="h-14 animate-pulse rounded-xl bg-[#F3F4F6]" />
-              </div>
-            ) : schedules.length === 0 ? (
-              <div className="mt-4 rounded-xl border border-dashed border-[#D1D5DB] bg-[#FCFBFA] p-6 text-center text-xs text-[#6B7280]">
-                <Mail className="mx-auto h-6 w-6 text-[#9CA3AF]" />
-                <p className="mt-2">
-                  {t(
-                    "Aucun destinataire enregistré pour cette plateforme.",
-                    "No scheduled recipients for this platform."
-                  )}
-                </p>
-              </div>
-            ) : (
-              <ul className="mt-4 divide-y divide-[#F3F4F6]">
-                {schedules.map((item) => (
-                  <li
-                    key={item.schedule_id}
-                    className="flex flex-wrap items-center justify-between gap-3 py-3.5"
-                  >
-                    <div className="min-w-0">
-                      <p className="truncate text-sm font-semibold text-[#121215]">
-                        {item.recipient_email}
-                      </p>
-                      <p className="mt-0.5 text-xs text-[#6B7280]">
-                        {frequencyLabels[item.frequency]} ·{" "}
-                        {t("Dernier envoi :", "Last sent:")}{" "}
-                        {formatDate(item.last_sent_at_utc)}
-                      </p>
-                    </div>
-
-                    <div className="flex items-center gap-2">
-                      {item.include_pdf && (
-                        <span className="rounded-md border border-[#E5E7EB] bg-[#F9FAFB] px-2 py-0.5 text-[11px] font-medium text-[#374151]">
-                          PDF
-                        </span>
-                      )}
-                      {item.include_excel && (
-                        <span className="rounded-md border border-[#E5E7EB] bg-[#F9FAFB] px-2 py-0.5 text-[11px] font-medium text-[#374151]">
-                          Excel
-                        </span>
-                      )}
-                      <button
-                        type="button"
-                        disabled={deletingId === item.schedule_id}
-                        onClick={() => void handleDelete(item.schedule_id)}
-                        aria-label={`${t("Supprimer", "Delete")} ${item.recipient_email}`}
-                        className="inline-flex cursor-pointer items-center gap-1 rounded-lg border border-[#E5E7EB] px-2.5 py-1.5 text-xs font-medium text-[#B10036] hover:bg-[#B10036]/5 disabled:opacity-50"
-                      >
-                        <Trash2 className="h-3.5 w-3.5" />
-                        <span>{t("Retirer", "Remove")}</span>
-                      </button>
-                    </div>
-                  </li>
-                ))}
-              </ul>
-            )}
-          </section>
+          <EmailSchedulesList
+            loading={loading}
+            schedules={schedules}
+            deletingId={deletingId}
+            frequencyLabels={frequencyLabels}
+            formatDate={formatDate}
+            onDelete={(scheduleId) => void handleDelete(scheduleId)}
+          />
 
           <section className="rounded-2xl border border-[#E5E7EB] bg-white p-5 sm:p-6 shadow-[0_1px_3px_rgba(18,18,21,0.04)]">
             <h2 className="font-serif text-xl font-semibold text-[#121215]">

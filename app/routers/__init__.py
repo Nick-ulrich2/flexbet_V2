@@ -1,1 +1,1 @@
-"""Routeurs HTTP FastAPI découpés par domaine métier (KoraIQ)."""
+"""Routeurs HTTP FastAPI découpés par domaine métier (Kora)."""

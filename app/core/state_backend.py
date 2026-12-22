@@ -1,9 +1,15 @@
-"""Adaptateur d'état partagé pour la scalabilité multi-serveurs (Redis + repli RAM local).
+"""Cache temporaire et compteur anti-brute-force (RAM locale ou Redis en production).
 
-Pourquoi ce fichier existe :
-- En local (1 seul serveur Windows), tout marche en mémoire vive (RAM) sans installer Redis.
-- En production (plusieurs workers / serveurs), brancher `REDIS_URL` permet de partager
-  le cache et la protection anti brute-force entre tous les processus.
+CONTEXTE DANS LE PROJET :
+- Qui utilise `SharedCache` ? `app/services/collector_service.py` pour garder en mémoire
+  le catalogue des compétitions The Odds API pendant 20 minutes (évite des appels lents
+  et économise les crédits API).
+- Qui utilise `DistributedRateLimiter` ? `app/services/auth_service.py` pour bloquer
+  temporairement (5 min) quelqu'un qui rate son mot de passe 10 fois de suite sur `/login`.
+- En local sur Windows : tu n'as RIEN à installer. Dès que `REDIS_URL` est vide dans
+  `.env`, les deux classes utilisent automatiquement la mémoire vive (RAM) de Python.
+- En cas de bug (cache figé ou utilisateur bloqué), quoi faire ? Redémarrer le serveur
+  Python vide complètement le cache RAM local.
 """
 
 from __future__ import annotations
@@ -19,77 +25,87 @@ logger = logging.getLogger(__name__)
 
 
 def _connect_redis(redis_url: str) -> Any | None:
-    """Tente une connexion Redis rapide ; renvoie `None` si indisponible ou non installé."""
-    clean = (redis_url or "").strip()
-    if not clean:
+    """Essaie de se connecter à Redis si `REDIS_URL` est fourni ; sinon renvoie `None`."""
+    cleaned_redis_url = (redis_url or "").strip()
+    if not cleaned_redis_url:
         return None
+
     try:
         import redis  # type: ignore[import-not-found]
     except ImportError:
         return None
+
     try:
-        client = redis.Redis.from_url(
-            clean,
+        redis_client = redis.Redis.from_url(
+            cleaned_redis_url,
             decode_responses=True,
             socket_connect_timeout=1.0,
             socket_timeout=1.0,
         )
-        client.ping()
-        return client
-    except Exception as exc:
-        logger.debug("Redis indisponible (%s) : repli automatique en RAM locale.", exc)
+        redis_client.ping()
+        return redis_client
+    except Exception as error:
+        logger.debug("Redis indisponible (%s) : repli automatique en RAM locale.", error)
         return None
 
 
 class SharedCache:
-    """Cache clé-valeur JSON avec durée de vie (TTL), partagé via Redis ou RAM locale."""
+    """Mémorise des données JSON pendant un temps limité (`ttl_seconds`)."""
 
     def __init__(self, redis_url: str = "") -> None:
         self._lock = threading.Lock()
+        # Dictionnaire RAM : cle -> (heure_expiration, valeur).
         self._local: dict[str, tuple[float, Any]] = {}
         self._redis = _connect_redis(redis_url)
 
     @property
     def backend_name(self) -> str:
-        """Indique si le cache tourne sur Redis ou en mémoire locale."""
+        """Indique si ce cache tourne actuellement sur Redis ou en mémoire locale (RAM)."""
         return "redis" if self._redis is not None else "memory"
 
     def get_json(self, key: str, allow_stale: bool = False) -> tuple[Any | None, bool]:
-        """Retourne `(valeur, est_frais)`. Si `allow_stale=True`, renvoie aussi une entrée expirée."""
+        """Lit une valeur cachée et renvoie `(valeur, est_encore_fraiche)`.
+
+        Si `allow_stale=True`, on peut renvoyer une vieille valeur le temps de recharger.
+        """
         if self._redis is not None:
             try:
-                raw = self._redis.get(key)
-                if raw:
-                    return json.loads(raw), True
+                cached_json_text = self._redis.get(key)
+                if cached_json_text:
+                    return json.loads(cached_json_text), True
             except Exception:
                 pass
 
-        now = time.monotonic()
+        current_time = time.monotonic()
         with self._lock:
-            hit = self._local.get(key)
-            if hit is None:
+            cached_entry = self._local.get(key)
+            if cached_entry is None:
                 return None, False
-            expires_at, data = hit
-            if now < expires_at:
-                return data, True
+
+            expires_at, stored_value = cached_entry
+            if current_time < expires_at:
+                return stored_value, True
             if allow_stale:
-                return data, False
+                return stored_value, False
+
             self._local.pop(key, None)
             return None, False
 
     def set_json(self, key: str, value: Any, ttl_seconds: float) -> None:
-        """Mémorise une valeur JSON pour `ttl_seconds` secondes."""
-        expires_at = time.monotonic() + max(1.0, float(ttl_seconds))
+        """Enregistre une valeur JSON pour `ttl_seconds` secondes."""
+        safe_ttl = max(1.0, float(ttl_seconds))
+        expires_at = time.monotonic() + safe_ttl
         with self._lock:
             self._local[key] = (expires_at, value)
+
         if self._redis is not None:
             try:
-                self._redis.setex(key, max(1, int(ttl_seconds)), json.dumps(value))
+                self._redis.setex(key, int(safe_ttl), json.dumps(value))
             except Exception:
                 pass
 
     def delete(self, key: str) -> None:
-        """Supprime une entrée du cache (RAM et Redis si actif)."""
+        """Efface une entrée du cache (RAM et Redis si branché)."""
         with self._lock:
             self._local.pop(key, None)
         if self._redis is not None:
@@ -100,7 +116,7 @@ class SharedCache:
 
 
 class DistributedRateLimiter:
-    """Limiteur d'échecs de connexion compatible multi-workers (Redis INCR ou fenêtre RAM)."""
+    """Compte les échecs de connexion pour freiner les robots qui devinent les mots de passe."""
 
     def __init__(self, max_failures: int = 10, window_seconds: int = 300, redis_url: str = "") -> None:
         self.max_failures = max_failures
@@ -109,52 +125,61 @@ class DistributedRateLimiter:
         self._lock = threading.Lock()
         self._redis = _connect_redis(redis_url)
 
-    def _prune_local(self, key: str, now: float) -> list[float]:
-        cutoff = now - self.window_seconds
-        recent = [ts for ts in self._failures[key] if ts >= cutoff]
-        if recent:
-            self._failures[key] = recent
+    def _prune_local(self, key: str, current_time: float) -> list[float]:
+        """Supprime les vieux échecs hors de la fenêtre de temps (ex : plus vieux que 5 min)."""
+        window_start_time = current_time - self.window_seconds
+        recent_failure_times: list[float] = []
+        for failure_time in self._failures[key]:
+            if failure_time >= window_start_time:
+                recent_failure_times.append(failure_time)
+
+        if recent_failure_times:
+            self._failures[key] = recent_failure_times
         else:
             self._failures.pop(key, None)
-        return recent
+
+        return recent_failure_times
 
     def is_blocked(self, key: str) -> bool:
-        """Renvoie True si la clé a atteint le nombre maximal d'échecs sur la fenêtre."""
+        """Renvoie True si cet utilisateur/IP a atteint le maximum d'essais ratés."""
         if self._redis is not None:
             try:
-                val = self._redis.get(f"ratelimit:{key}")
-                return int(val or 0) >= self.max_failures
+                redis_counter_key = f"ratelimit:{key}"
+                stored_failure_count = self._redis.get(redis_counter_key)
+                return int(stored_failure_count or 0) >= self.max_failures
             except Exception:
                 pass
 
-        now = time.monotonic()
+        current_time = time.monotonic()
         with self._lock:
-            return len(self._prune_local(key, now)) >= self.max_failures
+            recent_failure_times = self._prune_local(key, current_time)
+            return len(recent_failure_times) >= self.max_failures
 
     def record_failure(self, key: str) -> None:
-        """Enregistre un nouvel échec de connexion."""
+        """Ajoute un nouvel échec de connexion au compteur."""
         if self._redis is not None:
             try:
-                rkey = f"ratelimit:{key}"
-                pipe = self._redis.pipeline()
-                pipe.incr(rkey)
-                pipe.expire(rkey, self.window_seconds)
-                pipe.execute()
+                redis_counter_key = f"ratelimit:{key}"
+                failure_count = int(self._redis.incr(redis_counter_key))
+                # On pose la durée de blocage UNE seule fois au 1er échec (sinon blocage infini).
+                if failure_count == 1:
+                    self._redis.expire(redis_counter_key, self.window_seconds)
                 return
             except Exception:
                 pass
 
-        now = time.monotonic()
+        current_time = time.monotonic()
         with self._lock:
-            recent = self._prune_local(key, now)
-            recent.append(now)
-            self._failures[key] = recent
+            recent_failure_times = self._prune_local(key, current_time)
+            recent_failure_times.append(current_time)
+            self._failures[key] = recent_failure_times
 
     def reset(self, key: str) -> None:
-        """Efface le compteur après une connexion réussie."""
+        """Remet le compteur à zéro dès qu'une connexion réussit."""
         if self._redis is not None:
             try:
-                self._redis.delete(f"ratelimit:{key}")
+                redis_counter_key = f"ratelimit:{key}"
+                self._redis.delete(redis_counter_key)
             except Exception:
                 pass
         with self._lock:

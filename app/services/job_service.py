@@ -1,4 +1,13 @@
-"""Gestion asynchrone des tâches de collecte en arrière-plan (Voie Rapide / Complète)."""
+"""Gestion asynchrone des tâches de collecte sportive en arrière-plan.
+
+CONTEXTE DANS LE PROJET :
+- Qui appelle ce fichier ? `app/routers/market.py` quand `async=true` est passé à
+  `POST /scrape` ou lors de la lecture de `/scrape/jobs`, et `app/main.py` au
+  démarrage (`recover_interrupted_jobs`).
+- Table SQL lue / écrite : `scrape_jobs`.
+- En cas de job bloqué à `running`, quoi vérifier ? Les logs serveur ou l'âge de
+  `started_at_utc` (en prod, les jobs de plus de 15 min sont fermés automatiquement).
+"""
 
 from __future__ import annotations
 
@@ -6,7 +15,7 @@ import json
 import logging
 import uuid
 from concurrent.futures import ThreadPoolExecutor
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any
 
@@ -16,27 +25,42 @@ from app.db.database import get_connection
 from app.services.collector_service import CollectorError, run_tenant_scrape
 
 logger = logging.getLogger(__name__)
-_SCRAPE_EXECUTOR = ThreadPoolExecutor(max_workers=2, thread_name_prefix="koraiq-scrape")
+_SCRAPE_EXECUTOR = ThreadPoolExecutor(max_workers=2, thread_name_prefix="kora-scrape")
 
 
 def _utc_now_iso() -> str:
     return datetime.now(timezone.utc).isoformat()
 
 
-def recover_interrupted_jobs(db_target: str | Path) -> int:
-    """Passe en failed les jobs restés bloqués à running/pending après redémarrage."""
-    now_utc = _utc_now_iso()
+def recover_interrupted_jobs(db_target: str | Path, stale_minutes: int | None = None) -> int:
+    """Passe en failed les jobs bloqués en running/pending (optionnellement uniquement si plus vieux que stale_minutes)."""
+    now_dt = datetime.now(timezone.utc)
+    now_utc = now_dt.isoformat()
     with get_connection(db_target) as conn:
-        cur = conn.execute(
-            """
-            UPDATE scrape_jobs
-            SET status = 'failed',
-                error_detail = COALESCE(error_detail, 'Serveur redémarré pendant l''exécution.'),
-                finished_at_utc = COALESCE(finished_at_utc, ?)
-            WHERE status IN ('running', 'pending')
-            """,
-            (now_utc,),
-        )
+        if stale_minutes is None:
+            cur = conn.execute(
+                """
+                UPDATE scrape_jobs
+                SET status = 'failed',
+                    error_detail = COALESCE(error_detail, 'Serveur redémarré pendant l''exécution.'),
+                    finished_at_utc = COALESCE(finished_at_utc, ?)
+                WHERE status IN ('running', 'pending')
+                """,
+                (now_utc,),
+            )
+        else:
+            cutoff_iso = (now_dt - timedelta(minutes=stale_minutes)).isoformat()
+            cur = conn.execute(
+                """
+                UPDATE scrape_jobs
+                SET status = 'failed',
+                    error_detail = COALESCE(error_detail, 'Serveur redémarré pendant l''exécution.'),
+                    finished_at_utc = COALESCE(finished_at_utc, ?)
+                WHERE status IN ('running', 'pending')
+                  AND started_at_utc <= ?
+                """,
+                (now_utc, cutoff_iso),
+            )
         conn.commit()
         return max(0, cur.rowcount or 0)
 

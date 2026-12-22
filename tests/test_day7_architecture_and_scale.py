@@ -2,22 +2,35 @@
 
 from __future__ import annotations
 
+import json
 import tempfile
 import unittest
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
+from unittest.mock import patch
 
+from fastapi.testclient import TestClient
+
+from app.core.config import Settings
 from app.core.state_backend import DistributedRateLimiter, SharedCache
+from app.db.database import _prepare_sql_and_params, get_connection, init_database
 from app.main import create_app
+from app.routers.deps import AUTH_COOKIE_NAME
+from app.collector.base import BasePlatformScraper, MatchRecord, ScrapeBatch
+from app.services.auth_service import seed_default_users
 from app.ml.churn_engine import (
     CHURN_FEATURES,
     EUR_TO_USD,
     LEAKAGE_AND_EXCLUDED_COLS,
+    _prune_old_model_artifacts,
     prepare_usd_dataframe,
     train_and_score_tenant_churn,
 )
 from app.ml.explainability import assign_risk_level, estimate_horizon
 from app.ml.models import compute_top_decile_lift
 from app.ml.segmentation import assign_persona_names
+from app.services.email_service import send_tenant_campaign_email
+from app.services.job_service import recover_interrupted_jobs
 from tests.test_day4_jobs_and_ml import _build_synthetic_players_csv
 
 
@@ -58,6 +71,10 @@ class TestDay7ArchitectureAndScale(unittest.TestCase):
             result = train_and_score_tenant_churn(csv_path, root / "models", "plateforme-bet-1")
             self.assertIn("metrics", result)
             self.assertIn("player_scores", result)
+            self.assertIn("cv_roc_auc", result["metrics"]["champion_metrics"])
+            self.assertTrue(
+                all("cv_roc_auc" in m for m in result["metrics"]["benchmark"].values())
+            )
             self.assertTrue(Path(result["artifact_path"]).exists())
 
     def test_all_core_routes_preserved_after_router_split(self) -> None:
@@ -96,6 +113,273 @@ class TestDay7ArchitectureAndScale(unittest.TestCase):
                 "/api/v1/workspace/{slug}/email-schedules/eml/{filename}",
             }
             self.assertTrue(expected.issubset(route_paths))
+
+    def test_sql_literal_question_mark_preserved(self) -> None:
+        sql = "SELECT * FROM matches WHERE match_url = 'https://example.com?a=1' AND tenant_id = ? AND note <> 'ok?'"
+        bound_sql, params = _prepare_sql_and_params(sql, ("ten_primebet_zw",))
+        self.assertEqual(
+            bound_sql,
+            "SELECT * FROM matches WHERE match_url = 'https://example.com?a=1' AND tenant_id = :p0 AND note <> 'ok?'",
+        )
+        self.assertEqual(params, {"p0": "ten_primebet_zw"})
+
+    def test_recover_interrupted_jobs_respects_stale_minutes(self) -> None:
+        with tempfile.TemporaryDirectory() as tmpdir:
+            db_url = f"sqlite:///{(Path(tmpdir) / 'jobs.db').as_posix()}"
+            init_database(db_url)
+            now = datetime.now(timezone.utc)
+            stale_iso = (now - timedelta(minutes=30)).isoformat()
+            fresh_iso = (now - timedelta(minutes=2)).isoformat()
+            with get_connection(db_url) as conn:
+                conn.execute(
+                    "INSERT INTO scrape_jobs (id, tenant_id, mode, status, started_at_utc) VALUES (?, ?, ?, ?, ?)",
+                    ("job_stale", "ten_primebet_zw", "fast", "running", stale_iso),
+                )
+                conn.execute(
+                    "INSERT INTO scrape_jobs (id, tenant_id, mode, status, started_at_utc) VALUES (?, ?, ?, ?, ?)",
+                    ("job_fresh", "ten_primebet_zw", "fast", "running", fresh_iso),
+                )
+                conn.commit()
+
+            recovered = recover_interrupted_jobs(db_url, stale_minutes=15)
+            self.assertEqual(recovered, 1)
+
+            with get_connection(db_url) as conn:
+                rows = {
+                    r["id"]: r["status"]
+                    for r in conn.execute("SELECT id, status FROM scrape_jobs").fetchall()
+                }
+            self.assertEqual(rows["job_stale"], "failed")
+            self.assertEqual(rows["job_fresh"], "running")
+
+    def test_redis_rate_limiter_sets_expire_only_on_first_failure(self) -> None:
+        class _FakeRedis:
+            def __init__(self) -> None:
+                self.counts: dict[str, int] = {}
+                self.expire_calls: list[tuple[str, int]] = []
+
+            def incr(self, key: str) -> int:
+                self.counts[key] = self.counts.get(key, 0) + 1
+                return self.counts[key]
+
+            def expire(self, key: str, ttl: int) -> None:
+                self.expire_calls.append((key, ttl))
+
+            def get(self, key: str):
+                return self.counts.get(key)
+
+            def delete(self, key: str) -> None:
+                self.counts.pop(key, None)
+
+        fake_redis = _FakeRedis()
+        limiter = DistributedRateLimiter(max_failures=3, window_seconds=300, redis_url="")
+        limiter._redis = fake_redis
+
+        limiter.record_failure("1.2.3.4:user@test.local")
+        limiter.record_failure("1.2.3.4:user@test.local")
+        limiter.record_failure("1.2.3.4:user@test.local")
+
+        self.assertEqual(len(fake_redis.expire_calls), 1)
+        self.assertEqual(fake_redis.expire_calls[0], ("ratelimit:1.2.3.4:user@test.local", 300))
+        self.assertTrue(limiter.is_blocked("1.2.3.4:user@test.local"))
+
+    def test_email_dispatch_isolates_recipient_failure(self) -> None:
+        with tempfile.TemporaryDirectory() as tmpdir:
+            root = Path(tmpdir)
+            db_url = f"sqlite:///{(root / 'emails.db').as_posix()}"
+            init_database(db_url)
+            now_iso = datetime.now(timezone.utc).isoformat()
+            with get_connection(db_url) as conn:
+                conn.execute(
+                    """
+                    INSERT INTO campaigns (id, tenant_id, title, target_segment, brief_json, sms_text, model_used, created_at_utc)
+                    VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+                    """,
+                    ("cmp_iso_1", "ten_primebet_zw", "Test", "Tous", json.dumps({}), "SMS test", "test", now_iso),
+                )
+                conn.execute(
+                    """
+                    INSERT INTO email_schedules (id, tenant_id, recipient_email, frequency, include_pdf, include_excel, is_active, created_at_utc)
+                    VALUES (?, ?, ?, 'daily', 0, 0, 1, ?)
+                    """,
+                    ("sch_ok", "ten_primebet_zw", "ok@example.com", now_iso),
+                )
+                conn.execute(
+                    """
+                    INSERT INTO email_schedules (id, tenant_id, recipient_email, frequency, include_pdf, include_excel, is_active, created_at_utc)
+                    VALUES (?, ?, ?, 'daily', 0, 0, 1, ?)
+                    """,
+                    ("sch_fail", "ten_primebet_zw", "fail@example.com", now_iso),
+                )
+                conn.commit()
+
+            def _fake_deliver(*, recipient_email: str, **_kwargs):
+                if recipient_email == "fail@example.com":
+                    raise RuntimeError("SMTP refused")
+                return {
+                    "recipient_email": recipient_email,
+                    "status": "sent_smtp",
+                    "mode": "sent_smtp",
+                    "include_pdf": False,
+                    "include_excel": False,
+                    "attachments": [],
+                    "eml_path": "",
+                    "eml_filename": "",
+                    "sent_at_utc": now_iso,
+                }
+
+            with patch("app.services.email_service._deliver_single_recipient", side_effect=_fake_deliver):
+                res = send_tenant_campaign_email(
+                    db_url,
+                    "plateforme-bet-1",
+                    campaign_id="cmp_iso_1",
+                    settings=Settings(smtp_host="", smtp_user="", smtp_password="", smtp_from=""),
+                    exports_root=root / "exports",
+                )
+
+            self.assertEqual(res["sent_count"], 1)
+            self.assertEqual(res["failed_count"], 1)
+            self.assertEqual(res["errors"][0]["recipient_email"], "fail@example.com")
+
+            with get_connection(db_url) as conn:
+                rows = {
+                    r["id"]: r["last_sent_at_utc"]
+                    for r in conn.execute("SELECT id, last_sent_at_utc FROM email_schedules").fetchall()
+                }
+            self.assertEqual(rows["sch_ok"], now_iso)
+            self.assertIsNone(rows["sch_fail"])
+
+    def test_security_headers_and_httponly_cookie_auth_flow(self) -> None:
+        with tempfile.TemporaryDirectory() as tmpdir:
+            db_url = f"sqlite:///{(Path(tmpdir) / 'sec.db').as_posix()}"
+            init_database(db_url)
+            seed_default_users(db_url)
+            asgi_app = create_app(database_url=db_url, enable_scheduler=False)
+
+            with TestClient(asgi_app) as client:
+                health_resp = client.get("/health")
+                self.assertEqual(health_resp.status_code, 200)
+                self.assertEqual(health_resp.headers.get("x-content-type-options"), "nosniff")
+                self.assertEqual(health_resp.headers.get("x-frame-options"), "DENY")
+                self.assertEqual(
+                    health_resp.headers.get("referrer-policy"),
+                    "strict-origin-when-cross-origin",
+                )
+
+                login_resp = client.post(
+                    "/api/v1/auth/login",
+                    json={
+                        "tenant_slug": "plateforme-bet-1",
+                        "email": "manager@bet-platform-1.local",
+                        "password": "BetPlat1#2026",
+                    },
+                )
+                self.assertEqual(login_resp.status_code, 200)
+                set_cookie = (login_resp.headers.get("set-cookie") or "").lower()
+                self.assertIn(f"{AUTH_COOKIE_NAME}=", set_cookie)
+                self.assertIn("httponly", set_cookie)
+                self.assertIn("samesite=lax", set_cookie)
+
+                # Les routes protégées doivent fonctionner avec le SEUL cookie HttpOnly (sans en-tête Authorization).
+                me_resp = client.get("/api/v1/auth/me")
+                self.assertEqual(me_resp.status_code, 200)
+                self.assertEqual(me_resp.json()["tenant_slug"], "plateforme-bet-1")
+
+                ctx_resp = client.get("/api/v1/workspace/plateforme-bet-1/context")
+                self.assertEqual(ctx_resp.status_code, 200)
+
+                logout_resp = client.post("/api/v1/auth/logout")
+                self.assertEqual(logout_resp.status_code, 200)
+
+                after_logout = client.get("/api/v1/auth/me")
+                self.assertEqual(after_logout.status_code, 401)
+
+    def test_request_id_header_and_model_artifact_pruning(self) -> None:
+        with tempfile.TemporaryDirectory() as tmpdir:
+            root = Path(tmpdir)
+            db_url = f"sqlite:///{(root / 'obs.db').as_posix()}"
+            init_database(db_url)
+            asgi_app = create_app(database_url=db_url, enable_scheduler=False)
+
+            with TestClient(asgi_app) as client:
+                resp = client.get("/health")
+                self.assertEqual(resp.status_code, 200)
+                self.assertTrue(bool(resp.headers.get("x-request-id")))
+
+            models_dir = root / "models"
+            models_dir.mkdir()
+            for idx in range(5):
+                (models_dir / f"plateforme-bet-1_churn_v2.2026122{idx}.000000.joblib").write_bytes(b"ok")
+
+            removed = _prune_old_model_artifacts(models_dir, "plateforme-bet-1", keep_last=3)
+            self.assertEqual(removed, 2)
+            remaining = sorted(p.name for p in models_dir.glob("*.joblib"))
+            self.assertEqual(len(remaining), 3)
+            self.assertTrue(remaining[-1].endswith("20261224.000000.joblib"))
+
+    def test_gemini_failure_uses_deterministic_fallback_campaign(self) -> None:
+        class _MiniScraper(BasePlatformScraper):
+            def collect_all(self) -> ScrapeBatch:
+                return ScrapeBatch(
+                    matches=[
+                        MatchRecord(
+                            external_match_id="fb_match_1",
+                            competition="Premier League",
+                            home_team="Arsenal",
+                            away_team="Chelsea",
+                            kickoff_at_utc="2026-12-28T18:00:00Z",
+                            match_status="upcoming",
+                            odd_1=1.95,
+                            odd_x=3.40,
+                            odd_2=3.60,
+                        )
+                    ]
+                )
+
+        with tempfile.TemporaryDirectory() as tmpdir:
+            root = Path(tmpdir)
+            db_url = f"sqlite:///{(root / 'fb.db').as_posix()}"
+            csv_path = root / "players.csv"
+            _build_synthetic_players_csv(csv_path, n_unique=120)
+            init_database(db_url)
+            seed_default_users(db_url)
+
+            asgi_app = create_app(
+                database_url=db_url,
+                scraper_override=_MiniScraper("plateforme-bet-1"),
+                dataset_path_override=csv_path,
+                models_dir_override=root / "models",
+                exports_dir_override=root / "exports",
+                enable_scheduler=False,
+            )
+
+            with TestClient(asgi_app) as client:
+                login = client.post(
+                    "/api/v1/auth/login",
+                    json={
+                        "tenant_slug": "plateforme-bet-1",
+                        "email": "manager@bet-platform-1.local",
+                        "password": "BetPlat1#2026",
+                    },
+                )
+                self.assertEqual(login.status_code, 200)
+                client.post("/api/v1/workspace/plateforme-bet-1/churn/train")
+
+                with patch(
+                    "app.services.strategy_service.generate_structured_output",
+                    side_effect=RuntimeError("Simulated Gemini 503 outage"),
+                ):
+                    gen = client.post(
+                        "/api/v1/workspace/plateforme-bet-1/campaigns/generate",
+                        json={"target_persona": "ALL", "risk_scope": "at_risk", "language": "fr"},
+                    )
+
+                self.assertEqual(gen.status_code, 200)
+                body = gen.json()
+                self.assertEqual(body["model_used"], "deterministic-fallback-v2")
+                self.assertEqual(body["brief"]["brand_name"], "Plateforme Bet 1")
+                self.assertTrue(Path(body["pdf_path"]).exists())
+                self.assertTrue(Path(body["excel_path"]).exists())
 
 
 if __name__ == "__main__":

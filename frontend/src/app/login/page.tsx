@@ -1,5 +1,15 @@
 "use client";
 
+/**
+ * CONTEXTE DE LA PAGE `/login` (Écran de connexion) :
+ * - Ce que fait l'utilisateur : choisit sa plateforme, saisit e-mail + mot de passe
+ *   (avec option « Se souvenir de moi ») et entre dans son espace dédié.
+ * - Routes backend appelées :
+ *   - `GET /api/v1/tenants` (remplit la liste déroulante des plateformes).
+ *   - `POST /api/v1/auth/login` (vérifie les identifiants et renvoie le jeton JWT).
+ * - En cas d'erreur de chargement de la liste, vérifier que FastAPI tourne sur le port 8000.
+ */
+
 import Image from "next/image";
 import { useRouter } from "next/navigation";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
@@ -249,7 +259,7 @@ export default function LoginPage() {
   return (
     <main className="min-h-screen bg-[#FCFBFA] p-3 sm:p-5 lg:p-6">
       <div className="mx-auto grid min-h-[calc(100vh-1.5rem)] sm:min-h-[calc(100vh-2.5rem)] lg:min-h-[calc(100vh-3rem)] max-w-[1440px] grid-cols-1 gap-4 lg:grid-cols-2 lg:gap-6">
-        {/* Moitié gauche : Panneau visuel éditorial KoraIQ (masqué sur mobile) */}
+        {/* Moitié gauche : Panneau visuel éditorial Kora (masqué sur mobile) */}
         <LoginArtworkPanel />
 
         {/* Moitié droite : Sélecteur Langue + Formulaire centré verticalement */}
@@ -262,11 +272,11 @@ export default function LoginPage() {
           </div>
 
           <div className="flex flex-1 w-full max-w-[400px] flex-col items-center justify-center py-4">
-            {/* Logo KoraIQ */}
+            {/* Logo Kora */}
             <div className="mb-20 flex items-center justify-center">
               <Image
-                src="/brands/koraiq.png"
-                alt="KoraIQ"
+                src="/brands/kora.png"
+                alt="Kora"
                 width={440}
                 height={110}
                 priority
@@ -455,7 +465,7 @@ export default function LoginPage() {
                   required
                   value={email}
                   onChange={(e) => setEmail(e.target.value)}
-                  placeholder={t("prenom.nom@koraiq.ai", "firstname.lastname@koraiq.ai")}
+                  placeholder={t("prenom.nom@kora.ai", "firstname.lastname@kora.ai")}
                   disabled={submitting}
                   className="w-full rounded-xl border border-[#D1D5DB] bg-white px-4 py-3 text-sm text-[#121215] shadow-[0_1px_2px_rgba(18,18,21,0.04)] placeholder:text-[#9CA3AF] transition-colors hover:border-[#9CA3AF] focus:border-[#B10036] focus:outline-none focus:ring-3 focus:ring-[#B10036]/12 disabled:opacity-60"
                 />
@@ -531,8 +541,8 @@ export default function LoginPage() {
                       <HelpCircle className="mt-0.5 h-3.5 w-3.5 shrink-0 text-[#B10036]" />
                       <span>
                         {t(
-                          "Pour réinitialiser votre accès, contactez votre administrateur KoraIQ ou écrivez à support@koraiq.ai en précisant votre plateforme.",
-                          "To reset your access, contact your KoraIQ administrator or email support@koraiq.ai with your platform name."
+                          "Pour réinitialiser votre accès, contactez votre administrateur Kora ou écrivez à support@kora.ai en précisant votre plateforme.",
+                          "To reset your access, contact your Kora administrator or email support@kora.ai with your platform name."
                         )}
                       </span>
                     </div>

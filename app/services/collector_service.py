@@ -1,4 +1,13 @@
-"""Service de persistance SQL et d'orchestration des collectes multi-plateformes."""
+"""Service de persistance SQL et d'orchestration des collectes sportives multi-plateformes.
+
+CONTEXTE DANS LE PROJET :
+- Qui appelle ce fichier ? `app/routers/market.py` (`/scrape`, `/market`, `/market/sports`),
+  `app/services/job_service.py` et `app/services/strategy_service.py`.
+- Ce qu'il lit / écrit : API officielle **The Odds API** (avec cache 20 min via
+  `SharedCache` sur le catalogue des compétitions) et tables SQL `matches`,
+  `odds_snapshots`, `promotions`, `casino_games`.
+- En cas de 0 match ou erreur quota, vérifier `ODDS_API_KEY` dans `.env`.
+"""
 
 from __future__ import annotations
 

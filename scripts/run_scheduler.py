@@ -21,7 +21,7 @@ from app.db.database import init_database
 from app.services.email_service import run_due_email_schedules
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s [%(levelname)s] %(message)s")
-logger = logging.getLogger("koraiq.scheduler")
+logger = logging.getLogger("kora.scheduler")
 
 INTERVAL_SECONDS = 900  # Vérification toutes les 15 minutes
 
@@ -31,7 +31,7 @@ def main() -> None:
     settings.validate_production_security()
     db_url = normalize_database_url(settings.database_url)
     init_database(db_url)
-    logger.info("Planificateur e-mail KoraIQ démarré (intervalle : %ss).", INTERVAL_SECONDS)
+    logger.info("Planificateur e-mail Kora démarré (intervalle : %ss).", INTERVAL_SECONDS)
 
     while True:
         try:

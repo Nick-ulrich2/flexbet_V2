@@ -39,8 +39,8 @@ TABLES_IN_ORDER = [
 ]
 
 
-def copy_sqlite_to_postgres(source_url: str, target_url: str) -> dict[str, int]:
-    """Initialise le schéma cible puis copie toutes les lignes table par table sans doublons."""
+def copy_sqlite_to_postgres(source_url: str, target_url: str, batch_size: int = 1000) -> dict[str, int]:
+    """Initialise le schéma cible puis copie toutes les lignes par lots sans saturer la mémoire."""
     src_norm = normalize_database_url(source_url)
     dst_norm = normalize_database_url(target_url)
     init_database(dst_norm)
@@ -51,16 +51,21 @@ def copy_sqlite_to_postgres(source_url: str, target_url: str) -> dict[str, int]:
 
     with src_engine.connect() as src_conn, dst_engine.begin() as dst_conn:
         for table in TABLES_IN_ORDER:
-            rows = [dict(r) for r in src_conn.execute(text(f"SELECT * FROM {table}")).mappings().fetchall()]
-            if not rows:
-                copied[table] = 0
-                continue
-            cols = list(rows[0].keys())
-            col_list = ", ".join(cols)
-            val_list = ", ".join(f":{c}" for c in cols)
-            stmt = text(f"INSERT INTO {table} ({col_list}) VALUES ({val_list}) ON CONFLICT DO NOTHING")
-            dst_conn.execute(stmt, rows)
-            copied[table] = len(rows)
+            result = src_conn.execute(text(f"SELECT * FROM {table}")).mappings()
+            total_for_table = 0
+            stmt = None
+            while True:
+                batch = [dict(r) for r in result.fetchmany(batch_size)]
+                if not batch:
+                    break
+                if stmt is None:
+                    cols = list(batch[0].keys())
+                    col_list = ", ".join(cols)
+                    val_list = ", ".join(f":{c}" for c in cols)
+                    stmt = text(f"INSERT INTO {table} ({col_list}) VALUES ({val_list}) ON CONFLICT DO NOTHING")
+                dst_conn.execute(stmt, batch)
+                total_for_table += len(batch)
+            copied[table] = total_for_table
 
     return copied
 

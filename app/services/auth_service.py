@@ -1,4 +1,14 @@
-"""Service d'authentification multi-marques et contrôle d'accès par enseigne."""
+"""Service d'authentification multi-marques et contrôle d'accès par enseigne.
+
+CONTEXTE DANS LE PROJET :
+- Qui appelle ce fichier ? `app/routers/auth.py` (`/login`, `/me`, `/logout`),
+  `app/routers/deps.py` (contrôle de chaque requête protégée) et `app/main.py`
+  (création des comptes de démo locaux).
+- Tables SQL lues / écrites : `tenants`, `users`, `revoked_tokens`.
+- En cas d'échec de connexion (401 / 403 / 429), quoi vérifier ?
+  1. Que la plateforme choisie correspond bien à l'utilisateur.
+  2. Qu'il n'y a pas eu 10 échecs récents (blocage temporaire 5 min).
+"""
 
 from __future__ import annotations
 

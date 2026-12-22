@@ -15,6 +15,9 @@ from sqlalchemy.pool import NullPool
 
 from app.core.config import PROJECT_ROOT, normalize_database_url
 
+# Note technique : les identifiants internes `ten_primebet_zw` et `ten_wandabet` sont
+# volontairement figés pour ne pas casser les clés étrangères ni les données déjà en base
+# (y compris Plateforme Bet 2). Seuls les noms affichés (`name`, `slug`) sont utilisés en UI.
 DEFAULT_TENANTS = [
     {
         "id": "ten_primebet_zw",
@@ -25,7 +28,7 @@ DEFAULT_TENANTS = [
         "currency": "USD",
         "primary_color": "#B10036",
         "secondary_color": "#18181B",
-        "logo_path": "assets/brands/koraiq_pdf.png",
+        "logo_path": "assets/brands/kora_pdf.png",
         "payment_methods": ["EcoCash", "OneMoney", "InnBucks", "Omari"],
         "scraper_adapter": "legal_sports_feed",
     },
@@ -45,7 +48,8 @@ DEFAULT_TENANTS = [
 ]
 
 _ENGINE_CACHE: dict[str, Engine] = {}
-_QMARK_PATTERN = re.compile(r"\?")
+# Ignore tout '?' contenu à l'intérieur d'un littéral SQL entre apostrophes.
+_QMARK_OR_LITERAL_PATTERN = re.compile(r"'(?:''|[^'])*'|(\?)")
 
 
 def _prepare_sql_and_params(
@@ -61,14 +65,16 @@ def _prepare_sql_and_params(
     idx = 0
     param_dict: dict[str, Any] = {}
 
-    def _replace(_match: re.Match[str]) -> str:
+    def _replace(match: re.Match[str]) -> str:
         nonlocal idx
+        if match.group(1) is None:
+            return match.group(0)
         key = f"p{idx}"
         param_dict[key] = params[idx]
         idx += 1
         return f":{key}"
 
-    bound_sql = _QMARK_PATTERN.sub(_replace, sql)
+    bound_sql = _QMARK_OR_LITERAL_PATTERN.sub(_replace, sql)
     if idx != len(params):
         raise ValueError(f"Nombre de paramètres ({len(params)}) != placeholders ({idx}) dans SQL.")
     return bound_sql, param_dict
@@ -184,30 +190,40 @@ def apply_migrations(db_target: str | Path, migrations_dir: Path | None = None) 
     sql_files = sorted(mig_dir.glob("*.sql"))
     applied_now: list[str] = []
 
-    with get_connection(db_target) as conn:
-        conn.execute(
-            """
-            CREATE TABLE IF NOT EXISTS schema_migrations (
-                version TEXT PRIMARY KEY,
-                applied_at_utc TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
-            )
-            """
-        )
-        conn.commit()
-        rows = conn.execute("SELECT version FROM schema_migrations").fetchall()
-        already_applied = {row["version"] for row in rows}
+    is_postgres = normalize_database_url(db_target).startswith("postgresql")
 
-        for sql_file in sql_files:
-            version = sql_file.stem
-            if version in already_applied:
-                continue
-            conn.exec_script(sql_file.read_text(encoding="utf-8"))
+    with get_connection(db_target) as conn:
+        if is_postgres:
+            # Verrou consultatif pour éviter que deux workers n'exécutent la même migration en parallèle.
+            conn.execute("SELECT pg_advisory_lock(8421901)")
+        try:
             conn.execute(
-                "INSERT INTO schema_migrations (version) VALUES (?) ON CONFLICT DO NOTHING",
-                (version,),
+                """
+                CREATE TABLE IF NOT EXISTS schema_migrations (
+                    version TEXT PRIMARY KEY,
+                    applied_at_utc TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+                )
+                """
             )
             conn.commit()
-            applied_now.append(version)
+            rows = conn.execute("SELECT version FROM schema_migrations").fetchall()
+            already_applied = {row["version"] for row in rows}
+
+            for sql_file in sql_files:
+                version = sql_file.stem
+                if version in already_applied:
+                    continue
+                conn.exec_script(sql_file.read_text(encoding="utf-8"))
+                conn.execute(
+                    "INSERT INTO schema_migrations (version) VALUES (?) ON CONFLICT DO NOTHING",
+                    (version,),
+                )
+                conn.commit()
+                applied_now.append(version)
+        finally:
+            if is_postgres:
+                conn.execute("SELECT pg_advisory_unlock(8421901)")
+                conn.commit()
 
     return applied_now
 
