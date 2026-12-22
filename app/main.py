@@ -1,4 +1,4 @@
-"""Point d'entrée principal de l'API backend KoraIQ (FastAPI).
+"""Point d'entrée principal de l'API backend Kora (FastAPI).
 
 CONTEXTE DANS LE PROJET :
 - Qui lance ce fichier ? Uvicorn quand tu démarres le serveur

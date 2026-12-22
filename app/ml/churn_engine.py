@@ -1,4 +1,4 @@
-"""Chef d'orchestre du moteur ML Anti-Churn (KoraIQ).
+"""Chef d'orchestre du moteur ML Anti-Churn (Kora).
 
 CONTEXTE DANS LE PROJET :
 - Qui appelle ce fichier ? `app/services/churn_service.py` (lui-même appelé par

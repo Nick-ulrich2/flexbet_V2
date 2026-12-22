@@ -89,20 +89,31 @@ describe("session storage & legacy migration", () => {
 
   it("uses sessionStorage when rememberMe is false and localStorage when true", () => {
     saveSession(sampleSession, false);
-    assert.equal(localMock.getItem("koraiq_session"), null);
-    assert.ok(sessionMock.getItem("koraiq_session"));
+    assert.equal(localMock.getItem("kora_session"), null);
+    assert.ok(sessionMock.getItem("kora_session"));
     assert.equal(readSession()?.token, "tok_test_123");
 
     saveSession(sampleSession, true);
-    assert.equal(sessionMock.getItem("koraiq_session"), null);
-    assert.ok(localMock.getItem("koraiq_session"));
+    assert.equal(sessionMock.getItem("kora_session"), null);
+    assert.ok(localMock.getItem("kora_session"));
     assert.equal(readSession()?.rememberMe, true);
 
     clearSession();
     assert.equal(readSession(), null);
   });
 
-  it("migrates legacy flexbet_v2_session transparently to koraiq_session", () => {
+  it("migrates legacy koraiq_session and flexbet_v2_session transparently to kora_session", () => {
+    localMock.setItem(
+      "koraiq_session",
+      JSON.stringify({ ...sampleSession, rememberMe: true })
+    );
+
+    const fromKoraIq = readSession();
+    assert.equal(fromKoraIq?.token, "tok_test_123");
+    assert.equal(localMock.getItem("koraiq_session"), null);
+    assert.ok(localMock.getItem("kora_session"));
+
+    clearSession();
     localMock.setItem(
       "flexbet_v2_session",
       JSON.stringify({ ...sampleSession, rememberMe: true })
@@ -111,11 +122,11 @@ describe("session storage & legacy migration", () => {
     const migrated = readSession();
     assert.equal(migrated?.token, "tok_test_123");
     assert.equal(localMock.getItem("flexbet_v2_session"), null);
-    assert.ok(localMock.getItem("koraiq_session"));
+    assert.ok(localMock.getItem("kora_session"));
   });
 
   it("returns the expected brand logo path", () => {
-    assert.equal(getBrandLogoPath("plateforme-bet-1"), "/brands/koraiq.png");
+    assert.equal(getBrandLogoPath("plateforme-bet-1"), "/brands/kora.png");
     assert.equal(getBrandLogoPath("plateforme-bet-2"), "/brands/platform-2.png");
   });
 });

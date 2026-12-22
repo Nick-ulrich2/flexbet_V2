@@ -27,7 +27,7 @@ if (-not $NeedsBuild) {
 }
 
 if ($NeedsBuild) {
-    Write-Host "[KoraIQ] Compilation Next.js nécessaire — lancement de npm.cmd run build..." -ForegroundColor Cyan
+    Write-Host "[Kora] Compilation Next.js nécessaire — lancement de npm.cmd run build..." -ForegroundColor Cyan
     Push-Location $FrontendDir
     try {
         npm.cmd run build
@@ -39,14 +39,14 @@ if ($NeedsBuild) {
     }
 }
 
-Write-Host "[KoraIQ] Démarrage Backend FastAPI (http://127.0.0.1:8000)..." -ForegroundColor Green
+Write-Host "[Kora] Démarrage Backend FastAPI (http://127.0.0.1:8000)..." -ForegroundColor Green
 Start-Process powershell -ArgumentList @(
     "-NoExit",
     "-Command",
     "Set-Location '$RepoRoot'; & '$VenvPython' -m uvicorn app.main:app --host 127.0.0.1 --port 8000"
 )
 
-Write-Host "[KoraIQ] Démarrage Frontend KoraIQ (http://localhost:3000)..." -ForegroundColor Green
+Write-Host "[Kora] Démarrage Frontend Kora (http://localhost:3000)..." -ForegroundColor Green
 Start-Process powershell -ArgumentList @(
     "-NoExit",
     "-Command",
@@ -54,6 +54,6 @@ Start-Process powershell -ArgumentList @(
 )
 
 Write-Host ""
-Write-Host "KoraIQ prêt :" -ForegroundColor White
+Write-Host "Kora prêt :" -ForegroundColor White
 Write-Host "  - Interface Web : http://localhost:3000"
 Write-Host "  - API & Swagger : http://127.0.0.1:8000/docs"

@@ -132,8 +132,8 @@ export function AppShell({ tenant, user, token, children }: AppShellProps) {
         <div className="px-3.5 pb-1">
           <Link href="/dashboard" className="inline-flex items-center py-1">
             <Image
-              src="/brands/koraiq.png"
-              alt="KoraIQ"
+              src="/brands/kora.png"
+              alt="Kora"
               width={180}
               height={42}
               priority

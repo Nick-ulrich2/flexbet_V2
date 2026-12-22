@@ -192,7 +192,7 @@ def _deliver_single_recipient(
 
     msg = EmailMessage()
     msg["Subject"] = f"[{tenant['name']}] Plan de Rétention & Cibles — {cmp_row['target_segment']}"
-    msg["From"] = cfg.smtp_from or cfg.smtp_user or f"crm-{tenant['slug']}@koraiq.ai"
+    msg["From"] = cfg.smtp_from or cfg.smtp_user or f"crm-{tenant['slug']}@kora.ai"
     msg["To"] = recipient_email
 
     body_lines = [

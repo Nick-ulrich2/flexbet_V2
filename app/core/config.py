@@ -35,9 +35,9 @@ def _split_csv_env_list(raw_env_value: str) -> list[str]:
 
 
 class Settings(BaseModel):
-    """Tous les réglages de KoraIQ (base SQLite en local ou PostgreSQL en production)."""
+    """Tous les réglages de Kora (base SQLite en local ou PostgreSQL en production)."""
 
-    app_name: str = "KoraIQ API"
+    app_name: str = "Kora API"
     app_env: str = os.getenv("APP_ENV", "development")
 
     # Base de données : SQLite local par défaut, ou URL PostgreSQL/Supabase en production.

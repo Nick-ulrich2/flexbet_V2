@@ -155,7 +155,7 @@ export default function PlatformsPage() {
     if (!slugTouched) {
       const autoSlug = slugifyBrand(value);
       setSlug(autoSlug);
-      setDomain(autoSlug ? `${autoSlug}.koraiq.local` : "");
+      setDomain(autoSlug ? `${autoSlug}.kora.local` : "");
     }
   };
 
@@ -212,7 +212,7 @@ export default function PlatformsPage() {
 
     const cleanName = name.trim();
     const cleanSlug = (slug.trim() || slugifyBrand(cleanName)).toLowerCase();
-    const cleanDomain = (domain.trim() || `${cleanSlug}.koraiq.local`).toLowerCase();
+    const cleanDomain = (domain.trim() || `${cleanSlug}.kora.local`).toLowerCase();
 
     if (cleanName.length < 2 || cleanSlug.length < 2) {
       setFeedback({
@@ -629,7 +629,7 @@ export default function PlatformsPage() {
                   required
                   value={domain}
                   onChange={(e) => setDomain(e.target.value)}
-                  placeholder="betcam.koraiq.ai"
+                  placeholder="betcam.kora.ai"
                   className="w-full rounded-xl border border-[#D1D5DB] bg-white px-3.5 py-2.5 text-sm text-[#121215] focus:border-[#B10036] focus:outline-none"
                 />
               </div>

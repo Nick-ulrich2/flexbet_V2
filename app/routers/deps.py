@@ -22,7 +22,7 @@ from app.core.config import Settings
 from app.services.auth_service import AuthError, get_current_user_from_header
 
 # Nom du cookie HttpOnly posé lors de la connexion pour protéger la session côté navigateur.
-AUTH_COOKIE_NAME = "koraiq_access_token"
+AUTH_COOKIE_NAME = "kora_access_token"
 
 
 def resolve_auth_header(

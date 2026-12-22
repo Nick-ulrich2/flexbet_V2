@@ -3,7 +3,7 @@
 import { useLanguage } from "@/lib/i18n";
 
 /**
- * Panneau visuel éditorial fixe KoraIQ (50% gauche desktop, masqué sur mobile).
+ * Panneau visuel éditorial fixe Kora (50% gauche desktop, masqué sur mobile).
  * La personnalisation par marque (Plateforme Bet 1 / Bet 2) s'applique après authentification.
  */
 export function LoginArtworkPanel() {
@@ -11,7 +11,7 @@ export function LoginArtworkPanel() {
 
   return (
     <section
-      aria-label={t("Présentation KoraIQ", "KoraIQ overview")}
+      aria-label={t("Présentation Kora", "Kora overview")}
       className="relative hidden lg:flex lg:min-h-full w-full flex-col justify-between overflow-hidden rounded-[28px] bg-[#0B0A0E] p-10 xl:p-12 text-[#FCFBFA] shadow-[0_24px_70px_-24px_rgba(18,18,21,0.45)]"
     >
       {/* Dégradés fluides et rubans vectoriels (#B10036) */}

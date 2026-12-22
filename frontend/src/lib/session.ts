@@ -8,20 +8,28 @@
  * - Comment marche « Se souvenir de moi » ?
  *   - Coché → `localStorage` (reste connecté même si tu fermes le navigateur).
  *   - Non coché → `sessionStorage` (déconnecté dès que tu fermes l'onglet).
- * - Migration transparente : si une ancienne clé `flexbet_v2_session` existe encore,
- *   `readSession()` la recopie automatiquement vers `koraiq_session` sans déconnecter.
+ * - Migration transparente : si une ancienne clé (`koraiq_session` ou
+ *   `flexbet_v2_session`) existe encore, `readSession()` la recopie automatiquement
+ *   vers `kora_session` sans déconnecter l'utilisateur.
  */
 
 import type { AuthUser, Tenant } from "./types";
 
-const SESSION_STORAGE_KEY = "koraiq_session";
-const LEGACY_SESSION_STORAGE_KEY = "flexbet_v2_session";
+const SESSION_STORAGE_KEY = "kora_session";
+const LEGACY_SESSION_STORAGE_KEYS = ["koraiq_session", "flexbet_v2_session"];
 
 export interface StoredSession {
   token: string;
   user: AuthUser;
   tenant: Tenant;
   rememberMe?: boolean;
+}
+
+function removeLegacySessionKeys(): void {
+  for (const legacyKey of LEGACY_SESSION_STORAGE_KEYS) {
+    window.localStorage.removeItem(legacyKey);
+    window.sessionStorage.removeItem(legacyKey);
+  }
 }
 
 export function saveSession(session: StoredSession, rememberMe?: boolean): void {
@@ -40,8 +48,7 @@ export function saveSession(session: StoredSession, rememberMe?: boolean): void 
       window.sessionStorage.setItem(SESSION_STORAGE_KEY, serializedSession);
       window.localStorage.removeItem(SESSION_STORAGE_KEY);
     }
-    window.localStorage.removeItem(LEGACY_SESSION_STORAGE_KEY);
-    window.sessionStorage.removeItem(LEGACY_SESSION_STORAGE_KEY);
+    removeLegacySessionKeys();
   } catch {
     // Ignore les erreurs si le navigateur bloque le stockage (ex : navigation privée stricte).
   }
@@ -59,10 +66,16 @@ export function readSession(): StoredSession | null {
 
     let cameFromLegacyKey = false;
     if (!storedJsonText) {
-      const legacySession = window.sessionStorage.getItem(LEGACY_SESSION_STORAGE_KEY);
-      const legacyLocal = window.localStorage.getItem(LEGACY_SESSION_STORAGE_KEY);
-      storedJsonText = legacySession || legacyLocal;
-      cameFromLegacyKey = Boolean(storedJsonText);
+      for (const legacyKey of LEGACY_SESSION_STORAGE_KEYS) {
+        const legacySession = window.sessionStorage.getItem(legacyKey);
+        const legacyLocal = window.localStorage.getItem(legacyKey);
+        const foundText = legacySession || legacyLocal;
+        if (foundText) {
+          storedJsonText = foundText;
+          cameFromLegacyKey = true;
+          break;
+        }
+      }
     }
 
     if (!storedJsonText) {
@@ -96,8 +109,7 @@ export function clearSession(): void {
   try {
     window.localStorage.removeItem(SESSION_STORAGE_KEY);
     window.sessionStorage.removeItem(SESSION_STORAGE_KEY);
-    window.localStorage.removeItem(LEGACY_SESSION_STORAGE_KEY);
-    window.sessionStorage.removeItem(LEGACY_SESSION_STORAGE_KEY);
+    removeLegacySessionKeys();
   } catch {
     // Ignore les erreurs de stockage navigateur.
   }
@@ -107,5 +119,5 @@ export function getBrandLogoPath(slug?: string): string {
   if (slug === "plateforme-bet-2") {
     return "/brands/platform-2.png";
   }
-  return "/brands/koraiq.png";
+  return "/brands/kora.png";
 }

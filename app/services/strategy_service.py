@@ -148,7 +148,7 @@ def _build_fallback_marketing_brief(
             local_payment_integration=payments or ["Standard local deposit methods"],
             operational_instructions=[
                 "Download the Excel target sheet and verify contact consent (opt-out list).",
-                "Adjust the SMS draft inside KoraIQ, then copy it to your SMS gateway.",
+                "Adjust the SMS draft inside Kora, then copy it to your SMS gateway.",
                 "Track player reactivation over the next 14 days against a control group.",
             ],
             compliance_guardrails=[
@@ -195,7 +195,7 @@ def _build_fallback_marketing_brief(
         local_payment_integration=payments or ["Moyens de paiement locaux standards"],
         operational_instructions=[
             "Télécharger le fichier Excel des cibles et vérifier les désinscriptions (STOP SMS).",
-            "Relire et ajuster le SMS dans KoraIQ avant de le copier vers votre outil d'envoi.",
+            "Relire et ajuster le SMS dans Kora avant de le copier vers votre outil d'envoi.",
             "Mesurer le taux de reprise sous 14 jours face à un groupe témoin non contacté.",
         ],
         compliance_guardrails=[

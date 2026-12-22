@@ -1,4 +1,4 @@
-name: KoraIQ CI
+name: Kora CI
 
 on:
   push:

@@ -28,7 +28,7 @@ DEFAULT_TENANTS = [
         "currency": "USD",
         "primary_color": "#B10036",
         "secondary_color": "#18181B",
-        "logo_path": "assets/brands/koraiq_pdf.png",
+        "logo_path": "assets/brands/kora_pdf.png",
         "payment_methods": ["EcoCash", "OneMoney", "InnBucks", "Omari"],
         "scraper_adapter": "legal_sports_feed",
     },
