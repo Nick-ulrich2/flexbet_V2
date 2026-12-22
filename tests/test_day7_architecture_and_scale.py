@@ -531,7 +531,7 @@ class TestDay7ArchitectureAndScale(unittest.TestCase):
                 )
             self.assertIsNotNone(first_img)
             self.assertEqual(first_img.size, (1200, 675))
-            cached_files = list(cache_dir.glob("american_football_*.jpg"))
+            cached_files = list(cache_dir.glob("v2_american_football_*.jpg"))
             self.assertEqual(len(cached_files), 1)
 
             # En cas d'erreur réseau Unsplash, le cache local est réutilisé sans crash.
@@ -589,12 +589,12 @@ class TestDay7ArchitectureAndScale(unittest.TestCase):
             joined = f"{h} {s} {c}".lower()
             for term in ("dormant", "à risque", "churn", "segment", "relancer"):
                 self.assertNotIn(term, joined)
-            self.assertEqual(c, "PARIER MAINTENANT")
+            self.assertIn(c, {"PARIER MAINTENANT", "JOUER MAINTENANT", "TENTER MA CHANCE", "CHOISIR MON CAMP"})
 
             out_2way = export_campaign_poster(
                 brief=dirty_brief,
                 output_path=root / "ncaaf_2way.png",
-                brand_meta={"name": "Plateforme Bet 1", "primary_color": "#B10036", "payment_methods": ["EcoCash"]},
+                brand_meta={"name": "Plateforme Bet 1", "domain": "play.kora.ai", "primary_color": "#B10036", "payment_methods": ["EcoCash"]},
                 featured_match_raw={
                     "competition": "NCAAF",
                     "home_team": "Miami (OH) RedHawks",
@@ -608,6 +608,54 @@ class TestDay7ArchitectureAndScale(unittest.TestCase):
                 unsplash_cache_dir=cache_dir,
             )
             self.assertTrue(out_2way.read_bytes().startswith(b"\x89PNG"))
+
+            # Vérifie que le nom de la plateforme de paris est affiché (jamais play.kora.ai).
+            from app.ai.poster_exporter import _resolve_platform_display_label
+
+            self.assertEqual(
+                _resolve_platform_display_label({"name": "Plateforme Bet 1", "domain": "play.kora.ai"}, "Fallback"),
+                "Plateforme Bet 1",
+            )
+            self.assertEqual(
+                _resolve_platform_display_label({"name": "Plateforme Bet 1", "domain": "bet-platform-1.local"}, "Fallback"),
+                "Plateforme Bet 1",
+            )
+            self.assertEqual(
+                _resolve_platform_display_label({"name": "Plateforme Bet 1", "domain": "bet1.example.com"}, "Fallback"),
+                "bet1.example.com",
+            )
+
+            # Vérifie la diversité des accroches B2C sur plusieurs matchs distincts.
+            copies = {
+                _resolve_b2c_poster_copy(dirty_brief, "football", "Premier League", m, "", False, False)[0]
+                for m in ("Arsenal vs Liverpool", "Chelsea vs City", "Spurs vs United", "Newcastle vs Villa", "Everton vs Leeds", "Brighton vs Wolves")
+            }
+            self.assertGreaterEqual(len(copies), 3)
+
+            # Vérifie que les 3 layouts produisent 3 flyers distincts.
+            rendered = []
+            for lay in ("matchday_stadium", "diagonal_split", "live_electric"):
+                lp = export_campaign_poster(
+                    brief=dirty_brief,
+                    output_path=root / f"{lay}.png",
+                    brand_meta={"name": "Plateforme Bet 1", "domain": "play.kora.ai", "primary_color": "#B10036", "payment_methods": ["EcoCash"]},
+                    featured_match_raw={
+                        "competition": "Premier League",
+                        "home_team": "Arsenal",
+                        "away_team": "Liverpool",
+                        "match_status": "live" if lay == "live_electric" else "upcoming",
+                        "live_score": {"home": 2, "away": 1} if lay == "live_electric" else None,
+                        "odds": {"1": 2.15, "X": 3.30, "2": 3.10},
+                        "kickoff_at_utc": "2026-12-26T20:00:00Z",
+                    },
+                    kpi_meta={"language": "fr"},
+                    enable_ai_backdrop=False,
+                    unsplash_cache_dir=cache_dir,
+                    layout_override=lay,
+                )
+                rendered.append(lp.read_bytes())
+                self.assertTrue(rendered[-1].startswith(b"\x89PNG"))
+            self.assertEqual(len(set(rendered)), 3)
 
 
 if __name__ == "__main__":
