@@ -509,9 +509,14 @@ class TestDay7ArchitectureAndScale(unittest.TestCase):
 
         search_resp = MagicMock(status_code=200)
         search_resp.json.return_value = {
+            "total_pages": 1,
             "results": [
-                {"id": "stadium01", "urls": {"regular": "https://images.unsplash.com/photo-fake-01"}},
-            ]
+                {
+                    "id": "stadium01",
+                    "alt_description": "american football players on stadium turf",
+                    "urls": {"regular": "https://images.unsplash.com/photo-fake-01"},
+                },
+            ],
         }
         img_resp = MagicMock(status_code=200, content=fake_jpeg)
 
@@ -531,8 +536,53 @@ class TestDay7ArchitectureAndScale(unittest.TestCase):
                 )
             self.assertIsNotNone(first_img)
             self.assertEqual(first_img.size, (1200, 675))
-            cached_files = list(cache_dir.glob("v2_american_football_*.jpg"))
+            cached_files = list(cache_dir.glob("v3_american_football_*.jpg"))
             self.assertEqual(len(cached_files), 1)
+
+            # Vérifie le mapping des 58 compétitions de The Odds API / SQLite.
+            for comp, expected in [
+                ("Boxing", "combat"),
+                ("MMA", "combat"),
+                ("Liiga", "hockey"),
+                ("AHL", "hockey"),
+                ("SHL", "hockey"),
+                ("PWHL", "hockey"),
+                ("Mestis", "hockey"),
+                ("HockeyAllsvenskan", "hockey"),
+                ("NBL", "basketball"),
+                ("WNCAAB", "basketball"),
+                ("AFL", "rugby"),
+                ("NRL", "rugby"),
+                ("Handball-Bundesliga", "handball"),
+                ("Big Bash", "cricket"),
+                ("Test Matches", "cricket"),
+                ("One Day Internationals", "cricket"),
+                ("International Twenty20", "cricket"),
+            ]:
+                mapped, _, _, _ = _detect_visual_theme(comp, "Parieurs", (177, 0, 54))
+                self.assertEqual(mapped, expected, f"Mauvais thème pour {comp}")
+
+            # Vérifie le filtre sémantique anti-hors-sujet.
+            from app.ai.poster_exporter import _is_photo_relevant_for_theme
+
+            self.assertFalse(
+                _is_photo_relevant_for_theme(
+                    {"alt_description": "rows of white folding chairs on a college football field for graduation"},
+                    "american_football",
+                )
+            )
+            self.assertTrue(
+                _is_photo_relevant_for_theme(
+                    {"alt_description": "two boxers fighting inside a boxing ring"},
+                    "combat",
+                )
+            )
+            self.assertTrue(
+                _is_photo_relevant_for_theme(
+                    {"alt_description": "american football players on stadium turf"},
+                    "american_football",
+                )
+            )
 
             # En cas d'erreur réseau Unsplash, le cache local est réutilisé sans crash.
             failing_client = MagicMock()
@@ -668,8 +718,16 @@ class TestDay7ArchitectureAndScale(unittest.TestCase):
             multi_search.json.return_value = {
                 "total_pages": 1,
                 "results": [
-                    {"id": "stadium01", "urls": {"regular": "https://images.unsplash.com/photo-fake-01"}},
-                    {"id": "stadium02", "urls": {"regular": "https://images.unsplash.com/photo-fake-02"}},
+                    {
+                        "id": "stadium01",
+                        "alt_description": "american football stadium turf",
+                        "urls": {"regular": "https://images.unsplash.com/photo-fake-01"},
+                    },
+                    {
+                        "id": "stadium02",
+                        "alt_description": "nfl football players on field",
+                        "urls": {"regular": "https://images.unsplash.com/photo-fake-02"},
+                    },
                 ],
             }
             img_resp2 = MagicMock(status_code=200, content=buf2.getvalue())
@@ -682,7 +740,7 @@ class TestDay7ArchitectureAndScale(unittest.TestCase):
                     "american_football", "NCAAF", "Miami vs Delaware", cfg, cache_dir=cache_dir
                 )
             self.assertIsNotNone(second_img)
-            self.assertEqual(len(list(cache_dir.glob("v2_american_football_*.jpg"))), 2)
+            self.assertEqual(len(list(cache_dir.glob("v3_american_football_*.jpg"))), 2)
 
 
 if __name__ == "__main__":

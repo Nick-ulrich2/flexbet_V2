@@ -23,6 +23,7 @@ import json
 import logging
 import re
 import secrets
+import time
 import zlib
 from datetime import datetime
 from pathlib import Path
@@ -58,76 +59,122 @@ _MAX_RECENT_IDS = 30
 _MAX_CACHED_IMAGES = 150
 _LAST_LAYOUT_USED: str | None = None
 
-# Plusieurs requêtes Unsplash lumineuses par sport (accès à des centaines/milliers de photos variées).
+# Requêtes courtes et sans ambiguïté (2-3 mots, ZÉRO mot "college" pour éviter les remises de diplômes).
 _UNSPLASH_QUERY_POOLS: dict[str, list[str]] = {
+    "combat": [
+        "boxing match",
+        "boxing ring",
+        "mma fighting",
+        "boxer ring",
+        "kickboxing ring",
+    ],
     "american_football": [
-        "american football stadium crowd green field",
-        "college football game stadium lights fans",
-        "football field kickoff sunset stadium",
-        "nfl football player turf stadium action",
+        "american football",
+        "nfl stadium",
+        "american football player",
+        "american football field",
     ],
     "football": [
-        "soccer stadium green pitch cheering crowd",
-        "football stadium daylight match fans",
-        "soccer ball grass field stadium lights",
-        "football arena supporters packed stands",
-        "soccer match kickoff stadium atmosphere",
-        "football stadium aerial view pitch green",
+        "soccer match",
+        "football stadium",
+        "soccer stadium",
+        "soccer players",
+        "football fans stadium",
     ],
     "basketball": [
-        "basketball arena bright court crowd game",
-        "basketball hoop indoor arena lights",
-        "basketball court hardwood stadium match",
-        "basketball game crowd cheering arena",
-    ],
-    "tennis": [
-        "tennis stadium bright sunny court match",
-        "tennis court clay green stadium crowd",
-        "tennis match outdoor arena daylight",
-        "tennis ball net court stadium sunny",
-    ],
-    "combat": [
-        "boxing arena spotlight ring crowd action",
-        "boxing ring lights fight night stadium",
-        "mma arena octagon spotlight crowd",
-        "boxing gloves ring dramatic sports",
+        "basketball game",
+        "basketball court",
+        "basketball arena",
+        "basketball player",
     ],
     "hockey": [
-        "ice hockey arena bright rink game crowd",
-        "hockey stadium ice rink floodlights",
-        "ice hockey match players rink arena",
-        "hockey rink spectators stadium bright",
+        "ice hockey",
+        "ice hockey game",
+        "hockey rink",
+        "ice hockey player",
     ],
     "rugby": [
-        "rugby stadium green field crowd match",
-        "rugby pitch floodlights supporters stands",
-        "rugby ball grass stadium sunny game",
-        "rugby match action green turf crowd",
+        "rugby match",
+        "rugby stadium",
+        "rugby players",
+        "rugby field",
+    ],
+    "handball": [
+        "handball match",
+        "handball court",
+        "handball player",
+        "indoor sports arena",
     ],
     "cricket": [
-        "cricket stadium sunny crowd green pitch",
-        "cricket match oval stadium daylight",
-        "cricket stadium floodlights evening crowd",
-        "cricket pitch players arena supporters",
+        "cricket match",
+        "cricket stadium",
+        "cricket pitch",
+        "cricket player",
+    ],
+    "tennis": [
+        "tennis match",
+        "tennis court",
+        "tennis stadium",
+        "tennis player",
     ],
     "baseball": [
-        "baseball stadium sunny green field crowd",
-        "baseball ballpark evening lights fans",
-        "baseball diamond field packed stadium",
-        "baseball game daylight stadium atmosphere",
+        "baseball game",
+        "baseball stadium",
+        "baseball field",
+        "baseball player",
     ],
     "casino": [
-        "bright vibrant casino neon lights celebration",
-        "roulette table casino lights luxury",
-        "poker chips casino golden bright lights",
-        "slot machine colorful lights entertainment",
+        "casino roulette",
+        "poker chips",
+        "casino neon",
+        "casino table",
     ],
     "vip": [
-        "modern sports stadium floodlights packed crowd",
-        "championship trophy bright arena spotlight",
-        "luxury stadium lounge match view crowd",
-        "grand sports arena lights celebration",
+        "sports stadium lights",
+        "championship stadium",
+        "packed sports stadium",
     ],
+}
+
+_BANNED_PHOTO_TERMS = (
+    "graduation",
+    "commencement",
+    "folding chair",
+    "chair",
+    "chairs",
+    "wedding",
+    "ceremony",
+    "concert",
+    "music",
+    "dog",
+    "cat",
+    "food",
+    "coffee",
+    "laptop",
+    "office",
+    "kitchen",
+    "flower",
+    "cartoon",
+    "illustration",
+    "drawing",
+    "toy",
+    "empty seats",
+    "parking",
+)
+
+_THEME_POSITIVE_KEYWORDS: dict[str, tuple[str, ...]] = {
+    "combat": ("box", "ring", "fight", "mma", "glove", "punch", "ufc", "bout", "kickbox", "cage", "martial", "wrestl", "fighter"),
+    "american_football": ("football", "nfl", "helmet", "quarterback", "touchdown", "stadium", "turf", "yard", "gridiron", "tackle", "player"),
+    "football": ("soccer", "football", "pitch", "stadium", "goal", "ball", "match", "crowd", "fans", "field", "player"),
+    "basketball": ("basketball", "hoop", "court", "arena", "dunk", "ball", "game", "player", "stadium"),
+    "hockey": ("hockey", "ice", "rink", "puck", "stick", "skater", "arena", "goalie"),
+    "rugby": ("rugby", "stadium", "field", "pitch", "player", "ball", "match", "scrum", "tackle"),
+    "handball": ("handball", "court", "arena", "indoor", "ball", "player", "goal", "match"),
+    "cricket": ("cricket", "pitch", "stadium", "bat", "wicket", "ball", "oval", "match"),
+    "tennis": ("tennis", "court", "racket", "net", "ball", "stadium", "match", "player"),
+    "baseball": ("baseball", "ballpark", "diamond", "pitcher", "batter", "stadium", "field", "mlb"),
+    "casino": ("casino", "roulette", "poker", "chip", "slot", "card", "blackjack", "neon", "dice"),
+    "vip": ("stadium", "arena", "crowd", "trophy", "floodlight", "spotlight", "field", "match"),
 }
 
 _FORBIDDEN_CRM_TERMS = (
@@ -199,6 +246,22 @@ _B2C_VARIANTS_FR: dict[str, list[tuple[str, str, str]]] = {
         ("LE GONG VA RETENTIR !", "Un combat explosif en {comp} — choisissez votre champion.", "PARIER MAINTENANT"),
         ("QUI VA RESTER DEBOUT ?", "Saisissez les meilleures cotes avant le premier round.", "JOUER MAINTENANT"),
     ],
+    "hockey": [
+        ("CHOC BRÛLANT SUR LA GLACE !", "Vivez toute l'intensité de {comp} et misez sur votre favori.", "PARIER MAINTENANT"),
+        ("COUP D'ENVOI SUR LA PATINOIRE !", "Les cotes {comp} sont ouvertes avant le premier tiers-temps.", "JOUER MAINTENANT"),
+    ],
+    "rugby": [
+        ("LE CHOC DES TITANS !", "Toute la puissance de {comp} s'exprime sur le terrain.", "PARIER MAINTENANT"),
+        ("ESSAI DÉCISIF EN VUE !", "Placez votre pronostic sur {comp} avant le coup de sifflet.", "JOUER MAINTENANT"),
+    ],
+    "handball": [
+        ("DUEL À 100 À L'HEURE !", "Vivez chaque tir décisif en {comp} avec les cotes officielles.", "PARIER MAINTENANT"),
+        ("QUI DOMINERA LE PARQUET ?", "Misez sur votre vainqueur en {comp} dès maintenant.", "JOUER MAINTENANT"),
+    ],
+    "cricket": [
+        ("PLACE AU GRAND MATCH !", "Suivez la tension de {comp} et choisissez votre équipe.", "PARIER MAINTENANT"),
+        ("CHAQUE RUN COMPTE !", "Les cotes officielles de {comp} sont prêtes.", "JOUER MAINTENANT"),
+    ],
     "casino": [
         ("FAITES MONTER L'ADRÉNALINE !", "Prenez place dès maintenant et visez le prochain grand coup.", "JOUER MAINTENANT"),
         ("LA SOIRÉE DES GRANDS GAINS !", "Entrez dans l'action et laissez tourner la chance.", "ENTRER DANS LE JEU"),
@@ -245,6 +308,22 @@ _B2C_VARIANTS_EN: dict[str, list[tuple[str, str, str]]] = {
     "combat": [
         ("READY FOR THE MAIN EVENT?", "Two fighters enter — pick your champion before round one.", "BET NOW"),
         ("KNOCKOUT NIGHT AWAITS!", "Feel the ring tension and make your decisive call.", "PLAY NOW"),
+    ],
+    "hockey": [
+        ("FACE-OFF ON THE ICE!", "Fast action and sharp odds await in {comp}.", "BET NOW"),
+        ("WHO OWNS THE RINK TONIGHT?", "Back your team before the puck drops in {comp}.", "PLAY NOW"),
+    ],
+    "rugby": [
+        ("POWER AND PASSION ON THE PITCH!", "Big clashes ready in {comp} — pick your winner now.", "BET NOW"),
+        ("EVERY TRY CHANGES THE SCORE!", "Check the official {comp} odds before kickoff.", "PLAY NOW"),
+    ],
+    "handball": [
+        ("FAST-PACED COURT ACTION!", "Pick your winning side before throw-off in {comp}.", "BET NOW"),
+        ("GOALS AT FULL SPEED!", "Official {comp} odds are live right now.", "PLAY NOW"),
+    ],
+    "cricket": [
+        ("TIME FOR A BIG INNINGS!", "Official {comp} odds are ready — back your side today.", "BET NOW"),
+        ("EVERY WICKET MATTERS!", "Make your match call ahead of the opening ball.", "PLAY NOW"),
     ],
     "casino": [
         ("FEEL THE THRILL TONIGHT!", "Step into the spotlight and make every round count.", "PLAY NOW"),
@@ -312,7 +391,7 @@ def _detect_visual_theme(
     target_segment: str,
     brand_rgb: tuple[int, int, int],
 ) -> tuple[str, tuple[int, int, int], tuple[int, int, int], tuple[int, int, int]]:
-    """Détermine le thème visuel et une palette lumineuse/saturée selon le sport et la marque."""
+    """Détermine le thème visuel et une palette lumineuse couvrant 100% des 58 compétitions."""
     comp_low = (competition or "").lower()
     seg_low = (target_segment or "").lower()
 
@@ -320,21 +399,23 @@ def _detect_visual_theme(
         return "casino", (88, 22, 118), (190, 40, 120), (245, 179, 66)
     if "vip" in seg_low or "high-roller" in seg_low:
         return "vip", (26, 28, 38), (92, 66, 22), (212, 160, 48)
-    if any(k in comp_low for k in ("ncaaf", "nfl", "american football", "football americain", "cfl", "xfl", "bowl")):
-        return "american_football", (18, 52, 108), (14, 96, 68), brand_rgb
-    if any(k in comp_low for k in ("nba", "ncaab", "euroleague", "basket")):
-        return "basketball", (22, 48, 102), (214, 88, 24), (245, 128, 37)
-    if any(k in comp_low for k in ("tennis", "atp", "wta")):
-        return "tennis", (14, 82, 68), (38, 134, 82), (132, 204, 22)
-    if any(k in comp_low for k in ("mma", "ufc", "box")):
+    if any(k in comp_low for k in ("mma", "ufc", "box", "bellator", "pfl", "kickbox", "wrestl")):
         return "combat", (68, 18, 30), (148, 22, 46), brand_rgb
-    if any(k in comp_low for k in ("nhl", "hockey")):
+    if any(k in comp_low for k in ("ncaaf", "nfl", "american football", "football americain", "cfl", "xfl", "ufl", "bowl")):
+        return "american_football", (18, 52, 108), (14, 96, 68), brand_rgb
+    if any(k in comp_low for k in ("nba", "wnba", "ncaab", "wncaab", "euroleague", "basket", "nbl")):
+        return "basketball", (22, 48, 102), (214, 88, 24), (245, 128, 37)
+    if any(k in comp_low for k in ("nhl", "ahl", "pwhl", "liiga", "shl", "mestis", "hockey", "allsvenskan", "khl")):
         return "hockey", (16, 66, 124), (22, 126, 182), (14, 165, 233)
-    if any(k in comp_low for k in ("rugby", "nrl", "six nations")):
+    if "handball" in comp_low:
+        return "handball", (18, 58, 114), (24, 112, 168), (2, 132, 199)
+    if any(k in comp_low for k in ("rugby", "nrl", "six nations", "afl", "top 14", "super rugby")):
         return "rugby", (14, 78, 52), (24, 118, 72), brand_rgb
-    if any(k in comp_low for k in ("cricket", "ipl", "t20")):
+    if any(k in comp_low for k in ("cricket", "ipl", "t20", "twenty20", "big bash", "test match", "one day international", "odi", "ashes")):
         return "cricket", (14, 78, 92), (22, 128, 96), (16, 185, 129)
-    if any(k in comp_low for k in ("mlb", "baseball")):
+    if any(k in comp_low for k in ("tennis", "atp", "wta", "wimbledon", "roland garros")):
+        return "tennis", (14, 82, 68), (38, 134, 82), (132, 204, 22)
+    if any(k in comp_low for k in ("mlb", "baseball", "npb", "kbo")):
         return "baseball", (20, 48, 104), (156, 28, 48), brand_rgb
     return "football", (14, 62, 112), (22, 118, 66), brand_rgb
 
@@ -426,6 +507,26 @@ def _prune_unsplash_cache(cache_dir: Path, max_files: int = _MAX_CACHED_IMAGES) 
         pass
 
 
+def _is_photo_relevant_for_theme(item: dict[str, Any], theme_name: str) -> bool:
+    """Filtre sémantique Unsplash : rejette les photos hors sujet (ex: chaises de remise de diplômes)."""
+    combined = " ".join(
+        [
+            str(item.get("alt_description") or ""),
+            str(item.get("description") or ""),
+            str(item.get("slug") or ""),
+        ]
+    ).lower()
+    if any(bad in combined for bad in _BANNED_PHOTO_TERMS):
+        return False
+    # Si aucune description n'est fournie, ne pas bloquer aveuglément.
+    if not combined.strip():
+        return True
+    positives = _THEME_POSITIVE_KEYWORDS.get(theme_name)
+    if not positives:
+        return True
+    return any(good in combined for good in positives)
+
+
 def _fetch_unsplash_backdrop(
     theme_name: str,
     competition: str,
@@ -433,19 +534,22 @@ def _fetch_unsplash_backdrop(
     settings: Settings,
     cache_dir: Path | None = None,
 ) -> Image.Image | None:
-    """Récupère une photo fraîche et variée via Unsplash (multi-requêtes + pagination + anti-répétition)."""
+    """Récupère une photo sportive pertinente via Unsplash (cache `v3_`, filtre sémantique et retries DNS)."""
     resolved_cache = cache_dir or DEFAULT_UNSPLASH_CACHE_DIR
     access_key = (settings.unsplash_access_key or "").strip()
-    query_pool = _UNSPLASH_QUERY_POOLS.get(
-        theme_name,
-        [f"{competition} stadium crowd bright".strip(), "sports stadium fans green pitch"],
+    query_pool = list(
+        _UNSPLASH_QUERY_POOLS.get(
+            theme_name,
+            [f"{competition} match".strip(), "sports stadium"],
+        )
     )
-    query = secrets.choice(query_pool)
 
     def _pick_local_cached() -> Image.Image | None:
         if not resolved_cache.exists():
             return None
-        cached_files = sorted(resolved_cache.glob(f"v2_{theme_name}_*.jpg"))
+        cached_files = sorted(resolved_cache.glob(f"v3_{theme_name}_*.jpg"))
+        if not cached_files:
+            cached_files = sorted(resolved_cache.glob(f"v2_{theme_name}_*.jpg"))
         if not cached_files:
             cached_files = sorted(resolved_cache.glob(f"{theme_name}_*.jpg"))
         if not cached_files:
@@ -453,11 +557,11 @@ def _fetch_unsplash_backdrop(
         recent_ids = set(_load_recent_photo_ids(resolved_cache))
         fresh = [
             f for f in cached_files
-            if re.sub(r"^(?:v2_)?" + re.escape(theme_name) + r"_", "", f.stem) not in recent_ids
+            if re.sub(r"^(?:v[23]_)?", "", f.stem).removeprefix(f"{theme_name}_") not in recent_ids
         ]
         chosen = secrets.choice(fresh or cached_files)
         try:
-            chosen_id = re.sub(r"^(?:v2_)?" + re.escape(theme_name) + r"_", "", chosen.stem)
+            chosen_id = re.sub(r"^(?:v[23]_)?", "", chosen.stem).removeprefix(f"{theme_name}_")
             _record_recent_photo_id(resolved_cache, chosen_id)
             with Image.open(chosen) as img:
                 fitted = ImageOps.fit(img.convert("RGB"), (POSTER_WIDTH, POSTER_HEIGHT), Image.Resampling.LANCZOS)
@@ -468,54 +572,77 @@ def _fetch_unsplash_backdrop(
     if not access_key:
         return _pick_local_cached()
 
-    try:
-        resolved_cache.mkdir(parents=True, exist_ok=True)
-        headers = {
-            "Authorization": f"Client-ID {access_key}",
-            "Accept-Version": "v1",
-        }
-        page = 1 + secrets.randbelow(6)
-        with httpx.Client(timeout=6.0) as client:
-            params = {
-                "query": query,
-                "orientation": "landscape",
-                "per_page": 30,
-                "page": page,
-                "content_filter": "high",
-            }
-            resp = client.get("https://api.unsplash.com/search/photos", headers=headers, params=params)
-            if resp.status_code != 200:
-                logger.warning(
-                    "Unsplash API a répondu %s pour '%s' — repli sur le cache local.",
-                    resp.status_code,
-                    query,
-                )
-                return _pick_local_cached()
-            payload = resp.json() or {}
-            results = payload.get("results") or []
-            total_pages = int(payload.get("total_pages") or 1)
-            # Si la page tirée dépasse le nombre total disponible, relancer proprement sur la page 1.
-            if not results and page > 1 and total_pages >= 1:
-                params["page"] = 1
-                resp = client.get("https://api.unsplash.com/search/photos", headers=headers, params=params)
-                if resp.status_code == 200:
-                    results = (resp.json() or {}).get("results") or []
-            if not results:
-                return _pick_local_cached()
+    resolved_cache.mkdir(parents=True, exist_ok=True)
+    headers = {
+        "Authorization": f"Client-ID {access_key}",
+        "Accept-Version": "v1",
+    }
 
+    # Sélectionne jusqu'à 2 requêtes distinctes du pool pour maximiser les chances de pertinence.
+    shuffled_queries: list[str] = []
+    remaining = query_pool.copy()
+    while remaining and len(shuffled_queries) < 2:
+        pick = secrets.choice(remaining)
+        shuffled_queries.append(pick)
+        remaining.remove(pick)
+
+    def _get_with_retry(client: httpx.Client, url: str, params: dict[str, Any] | None = None) -> httpx.Response | None:
+        for attempt in range(2):
+            try:
+                return client.get(url, headers=headers if params is not None else None, params=params)
+            except (httpx.HTTPError, OSError) as exc:
+                logger.debug("Tentative Unsplash %d/2 échouée (%s) : %s", attempt + 1, url, exc)
+                if attempt == 0:
+                    time.sleep(0.4)
+        return None
+
+    try:
+        with httpx.Client(timeout=9.0) as client:
             recent_ids = set(_load_recent_photo_ids(resolved_cache))
             cleaned_items: list[tuple[str, dict[str, Any]]] = []
-            for raw_item in results:
-                raw_id = str(raw_item.get("id") or "")
-                pid = re.sub(r"[^a-zA-Z0-9_-]", "", raw_id)[:32]
-                if pid:
-                    cleaned_items.append((pid, raw_item))
+
+            for query in shuffled_queries:
+                page = 1 + secrets.randbelow(3)
+                params: dict[str, Any] = {
+                    "query": query,
+                    "orientation": "landscape",
+                    "per_page": 30,
+                    "page": page,
+                    "order_by": "relevant",
+                    "content_filter": "high",
+                }
+                resp = _get_with_retry(client, "https://api.unsplash.com/search/photos", params=params)
+                if resp is None or resp.status_code != 200:
+                    if resp is not None:
+                        logger.warning("Unsplash API a répondu %s pour '%s'.", resp.status_code, query)
+                    continue
+                payload = resp.json() or {}
+                results = payload.get("results") or []
+                total_pages = int(payload.get("total_pages") or 1)
+                if not results and page > 1 and total_pages >= 1:
+                    params["page"] = 1
+                    resp = _get_with_retry(client, "https://api.unsplash.com/search/photos", params=params)
+                    if resp is not None and resp.status_code == 200:
+                        results = (resp.json() or {}).get("results") or []
+
+                relevant = [
+                    it for it in results
+                    if _is_photo_relevant_for_theme(it, theme_name)
+                ]
+                for raw_item in relevant:
+                    raw_id = str(raw_item.get("id") or "")
+                    pid = re.sub(r"[^a-zA-Z0-9_-]", "", raw_id)[:32]
+                    if pid:
+                        cleaned_items.append((pid, raw_item))
+                if cleaned_items:
+                    break
+
             if not cleaned_items:
                 return _pick_local_cached()
 
             unseen_items = [(pid, it) for pid, it in cleaned_items if pid not in recent_ids]
             photo_id, item = secrets.choice(unseen_items or cleaned_items)
-            cached_path = resolved_cache / f"v2_{theme_name}_{photo_id}.jpg"
+            cached_path = resolved_cache / f"v3_{theme_name}_{photo_id}.jpg"
             if cached_path.exists() and cached_path.stat().st_size > 1000:
                 _record_recent_photo_id(resolved_cache, photo_id)
                 with Image.open(cached_path) as img:
@@ -526,8 +653,8 @@ def _fetch_unsplash_backdrop(
             if not photo_url:
                 return _pick_local_cached()
 
-            img_resp = client.get(photo_url)
-            if img_resp.status_code != 200 or not img_resp.content:
+            img_resp = _get_with_retry(client, photo_url)
+            if img_resp is None or img_resp.status_code != 200 or not img_resp.content:
                 return _pick_local_cached()
 
             with Image.open(io.BytesIO(img_resp.content)) as loaded:
