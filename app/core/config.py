@@ -55,6 +55,9 @@ class Settings(BaseModel):
     # Clé légale The Odds API pour récupérer les matchs, scores et cotes (/matches).
     odds_api_key: str = os.getenv("ODDS_API_KEY", "").strip()
 
+    # Clé API Unsplash pour récupérer des photos d'ambiance sportives libres de droits sur les affiches.
+    unsplash_access_key: str = os.getenv("UNSPLASH_ACCESS_KEY", "").strip()
+
     # Paramètres Google Gemini pour l'IA Stratège (/campaigns).
     gemini_api_key: str = os.getenv("GEMINI_API_KEY", "").strip()
     gemini_dev_model: str = os.getenv("GEMINI_DEV_MODEL", "gemini-2.5-flash").strip()

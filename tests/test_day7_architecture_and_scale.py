@@ -345,6 +345,8 @@ class TestDay7ArchitectureAndScale(unittest.TestCase):
             init_database(db_url)
             seed_default_users(db_url)
 
+            from app.core.config import Settings
+
             asgi_app = create_app(
                 database_url=db_url,
                 scraper_override=_MiniScraper("plateforme-bet-1"),
@@ -352,6 +354,7 @@ class TestDay7ArchitectureAndScale(unittest.TestCase):
                 models_dir_override=root / "models",
                 exports_dir_override=root / "exports",
                 enable_scheduler=False,
+                settings_override=Settings(unsplash_access_key=""),
             )
 
             with TestClient(asgi_app) as client:
@@ -379,6 +382,11 @@ class TestDay7ArchitectureAndScale(unittest.TestCase):
                 body = gen.json()
                 self.assertEqual(body["model_used"], "deterministic-fallback-v2")
                 self.assertEqual(body["brief"]["brand_name"], "Plateforme Bet 1")
+                poster_copy = body["brief"]["poster_copy"]
+                self.assertIsNotNone(poster_copy)
+                combined_copy = f"{poster_copy['headline']} {poster_copy['subline']} {poster_copy['cta_label']}".lower()
+                for forbidden in ("dormant", "à risque", "churn"):
+                    self.assertNotIn(forbidden, combined_copy)
                 self.assertTrue(Path(body["pdf_path"]).exists())
                 self.assertTrue(Path(body["excel_path"]).exists())
                 self.assertTrue(Path(body["poster_path"]).exists())
@@ -470,6 +478,136 @@ class TestDay7ArchitectureAndScale(unittest.TestCase):
             self.assertTrue(bytes_foot.startswith(b"\x89PNG"))
             self.assertTrue(bytes_casino.startswith(b"\x89PNG"))
             self.assertNotEqual(bytes_foot, bytes_casino)
+
+    def test_unsplash_backdrop_cache_jargon_filter_and_two_way_odds(self) -> None:
+        import io
+        from unittest.mock import MagicMock, patch
+
+        from PIL import Image
+
+        from app.ai.poster_exporter import (
+            _detect_visual_theme,
+            _fetch_unsplash_backdrop,
+            _resolve_b2c_poster_copy,
+            export_campaign_poster,
+        )
+        from app.ai.schemas import (
+            CampaignKPIs,
+            MarketingBriefV2,
+            MatchRecommendation,
+            PosterCreativeCopy,
+            SmsCampaignDraft,
+        )
+        from app.core.config import Settings
+
+        theme, _, _, _ = _detect_visual_theme("NCAAF", "Tous les profils · Tous à risque", (177, 0, 54))
+        self.assertEqual(theme, "american_football")
+
+        buf = io.BytesIO()
+        Image.new("RGB", (640, 360), (24, 64, 48)).save(buf, format="JPEG")
+        fake_jpeg = buf.getvalue()
+
+        search_resp = MagicMock(status_code=200)
+        search_resp.json.return_value = {
+            "results": [
+                {"id": "stadium01", "urls": {"regular": "https://images.unsplash.com/photo-fake-01"}},
+            ]
+        }
+        img_resp = MagicMock(status_code=200, content=fake_jpeg)
+
+        with tempfile.TemporaryDirectory() as tmpdir:
+            root = Path(tmpdir)
+            cache_dir = root / "unsplash_cache"
+            cfg = Settings(unsplash_access_key="fake-unsplash-key")
+
+            mock_client = MagicMock()
+            mock_client.get.side_effect = [search_resp, img_resp]
+            mock_client_cm = MagicMock()
+            mock_client_cm.__enter__.return_value = mock_client
+
+            with patch("app.ai.poster_exporter.httpx.Client", return_value=mock_client_cm):
+                first_img = _fetch_unsplash_backdrop(
+                    "american_football", "NCAAF", "Miami vs Delaware", cfg, cache_dir=cache_dir
+                )
+            self.assertIsNotNone(first_img)
+            self.assertEqual(first_img.size, (1200, 675))
+            cached_files = list(cache_dir.glob("american_football_*.jpg"))
+            self.assertEqual(len(cached_files), 1)
+
+            # En cas d'erreur réseau Unsplash, le cache local est réutilisé sans crash.
+            failing_client = MagicMock()
+            failing_client.get.side_effect = RuntimeError("Network offline")
+            failing_cm = MagicMock()
+            failing_cm.__enter__.return_value = failing_client
+            with patch("app.ai.poster_exporter.httpx.Client", return_value=failing_cm):
+                cached_img = _fetch_unsplash_backdrop(
+                    "american_football", "NCAAF", "Miami vs Delaware", cfg, cache_dir=cache_dir
+                )
+            self.assertIsNotNone(cached_img)
+
+            # Filtre anti-jargon CRM : rejette les phrases internes et génère une accroche B2C propre.
+            dirty_brief = MarketingBriefV2(
+                brief_title="Plan interne",
+                brand_name="Plateforme Bet 1",
+                target_segment="Tous les profils · Tous à risque",
+                eligible_critical_players=50,
+                responsible_gambling_excluded_count=5,
+                recommended_lever="Relance match phare",
+                campaign_objective="Objectif interne.",
+                mechanics=["Action"],
+                local_payment_integration=["EcoCash"],
+                operational_instructions=["Étape"],
+                compliance_guardrails=["RG"],
+                featured_matches=[
+                    MatchRecommendation(
+                        match_label="Miami (OH) RedHawks vs Delaware Blue Hens",
+                        competition="NCAAF",
+                        kickoff_time_utc="2026-12-22T18:30:00Z",
+                        suggested_odds_angle="1: 2.25 / 2: 1.69",
+                        campaign_hook="Relancer les joueurs dormants",
+                    )
+                ],
+                sms_draft=SmsCampaignDraft(
+                    sms_text="Miami vs Delaware ce soir !",
+                    target_url="https://play.kora.ai",
+                    featured_match="Miami (OH) RedHawks vs Delaware Blue Hens",
+                ),
+                kpis=CampaignKPIs(
+                    primary_metric="Réactivation",
+                    target_horizon_days=14,
+                    success_criteria=["+10%"],
+                ),
+                poster_copy=PosterCreativeCopy(
+                    headline="Relancer les joueurs dormants à risque",
+                    subline="Segment churn critique",
+                    cta_label="OK",
+                ),
+            )
+            h, s, c = _resolve_b2c_poster_copy(
+                dirty_brief, "american_football", "NCAAF", "Miami (OH) RedHawks vs Delaware Blue Hens", "", False, False
+            )
+            joined = f"{h} {s} {c}".lower()
+            for term in ("dormant", "à risque", "churn", "segment", "relancer"):
+                self.assertNotIn(term, joined)
+            self.assertEqual(c, "PARIER MAINTENANT")
+
+            out_2way = export_campaign_poster(
+                brief=dirty_brief,
+                output_path=root / "ncaaf_2way.png",
+                brand_meta={"name": "Plateforme Bet 1", "primary_color": "#B10036", "payment_methods": ["EcoCash"]},
+                featured_match_raw={
+                    "competition": "NCAAF",
+                    "home_team": "Miami (OH) RedHawks",
+                    "away_team": "Delaware Blue Hens",
+                    "match_status": "upcoming",
+                    "odds": {"1": 2.25, "X": None, "2": 1.69},
+                    "kickoff_at_utc": "2026-12-22T18:30:00Z",
+                },
+                kpi_meta={"language": "fr"},
+                enable_ai_backdrop=False,
+                unsplash_cache_dir=cache_dir,
+            )
+            self.assertTrue(out_2way.read_bytes().startswith(b"\x89PNG"))
 
 
 if __name__ == "__main__":

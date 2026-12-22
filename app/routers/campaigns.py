@@ -66,6 +66,7 @@ def build_campaigns_router(app_runtime: AppRuntime) -> APIRouter:
             generator_fn=app_runtime.strategy_generator_override,
             exports_root=app_runtime.exports_dir_override,
             scraper=app_runtime.scraper_override,
+            settings=app_runtime.settings,
         )
 
     @router.get("/api/v1/workspace/{slug}/campaigns")
