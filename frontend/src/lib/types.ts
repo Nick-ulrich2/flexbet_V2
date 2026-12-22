@@ -252,6 +252,7 @@ export interface CampaignGenerateResponse {
   exported_targets_count: number;
   pdf_path: string;
   excel_path: string;
+  poster_path?: string;
   sms_meta: {
     char_count: number;
     segments_gsm7: number;
@@ -270,6 +271,7 @@ export interface CampaignItem {
   sms_target_url: string;
   pdf_path: string;
   excel_path: string;
+  poster_path?: string;
   exported_targets_count: number;
   model_used: string;
   brief: MarketingBriefV2;

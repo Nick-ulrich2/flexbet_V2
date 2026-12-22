@@ -164,8 +164,9 @@ class Day5AIStrategistExportsAndEmailTest(unittest.TestCase):
         self.assertIn("gsm_segments", cmp_res["sms_meta"])
         self.assertTrue(Path(cmp_res["pdf_path"]).exists())
         self.assertTrue(Path(cmp_res["excel_path"]).exists())
+        self.assertTrue(Path(cmp_res["poster_path"]).exists())
 
-        # 3. Téléchargement PDF & Excel + blocage cross-tenant (403)
+        # 3. Téléchargement PDF, Excel & Affiche PNG + blocage cross-tenant (403)
         res_pdf = self.client.get(f"/api/v1/workspace/plateforme-bet-1/campaigns/{cmp_id}/pdf", headers=hdr_pb)
         self.assertEqual(res_pdf.status_code, 200)
         self.assertTrue(res_pdf.content.startswith(b"%PDF"))
@@ -174,8 +175,14 @@ class Day5AIStrategistExportsAndEmailTest(unittest.TestCase):
         self.assertEqual(res_xls.status_code, 200)
         self.assertTrue(res_xls.content.startswith(b"PK"))
 
+        res_poster = self.client.get(f"/api/v1/workspace/plateforme-bet-1/campaigns/{cmp_id}/poster", headers=hdr_pb)
+        self.assertEqual(res_poster.status_code, 200)
+        self.assertTrue(res_poster.content.startswith(b"\x89PNG"))
+
         res_cross = self.client.get(f"/api/v1/workspace/plateforme-bet-1/campaigns/{cmp_id}/pdf", headers=hdr_wb)
         self.assertEqual(res_cross.status_code, 403)
+        res_poster_cross = self.client.get(f"/api/v1/workspace/plateforme-bet-1/campaigns/{cmp_id}/poster", headers=hdr_wb)
+        self.assertEqual(res_poster_cross.status_code, 403)
 
         # 4. Multi-destinataires + respect strict des drapeaux include_pdf / include_excel
         r1 = self.client.post(
@@ -209,9 +216,13 @@ class Day5AIStrategistExportsAndEmailTest(unittest.TestCase):
         self.assertEqual(len(due_runs), 2)
 
         by_email = {d["recipient_email"]: d for d in due_runs}
-        self.assertEqual(len(by_email["crm1@bet-platform-1.local"]["attachments"]), 2)
-        self.assertEqual(len(by_email["crm2@bet-platform-1.local"]["attachments"]), 1)
-        self.assertTrue(by_email["crm2@bet-platform-1.local"]["attachments"][0].endswith(".xlsx"))
+        self.assertEqual(len(by_email["crm1@bet-platform-1.local"]["attachments"]), 3)
+        self.assertTrue(any(f.endswith(".pdf") for f in by_email["crm1@bet-platform-1.local"]["attachments"]))
+        self.assertTrue(any(f.endswith(".xlsx") for f in by_email["crm1@bet-platform-1.local"]["attachments"]))
+        self.assertTrue(any(f.endswith(".png") for f in by_email["crm1@bet-platform-1.local"]["attachments"]))
+        self.assertEqual(len(by_email["crm2@bet-platform-1.local"]["attachments"]), 2)
+        self.assertTrue(any(f.endswith(".xlsx") for f in by_email["crm2@bet-platform-1.local"]["attachments"]))
+        self.assertTrue(any(f.endswith(".png") for f in by_email["crm2@bet-platform-1.local"]["attachments"]))
 
         # Un second passage immédiat n'envoie rien (car last_sent_at_utc vient d'être mis à jour)
         self.assertEqual(

@@ -107,6 +107,7 @@ class TestDay7ArchitectureAndScale(unittest.TestCase):
                 "/api/v1/workspace/{slug}/campaigns/{campaign_id}/sms",
                 "/api/v1/workspace/{slug}/campaigns/{campaign_id}/pdf",
                 "/api/v1/workspace/{slug}/campaigns/{campaign_id}/excel",
+                "/api/v1/workspace/{slug}/campaigns/{campaign_id}/poster",
                 "/api/v1/workspace/{slug}/email-schedules",
                 "/api/v1/workspace/{slug}/email-schedules/{schedule_id}",
                 "/api/v1/workspace/{slug}/email-schedules/send-now",
@@ -380,6 +381,95 @@ class TestDay7ArchitectureAndScale(unittest.TestCase):
                 self.assertEqual(body["brief"]["brand_name"], "Plateforme Bet 1")
                 self.assertTrue(Path(body["pdf_path"]).exists())
                 self.assertTrue(Path(body["excel_path"]).exists())
+                self.assertTrue(Path(body["poster_path"]).exists())
+
+    def test_campaign_poster_adapts_visually_to_campaign_context(self) -> None:
+        from app.ai.poster_exporter import export_campaign_poster
+        from app.ai.schemas import CampaignKPIs, MarketingBriefV2, MatchRecommendation, SmsCampaignDraft
+
+        with tempfile.TemporaryDirectory() as tmpdir:
+            root = Path(tmpdir)
+            brand = {
+                "name": "Plateforme Bet 1",
+                "domain": "play.kora.ai",
+                "primary_color": "#B10036",
+                "payment_methods": ["EcoCash", "OneMoney", "InnBucks"],
+                "logo_path": "assets/brands/kora_pdf.png",
+            }
+            brief_foot = MarketingBriefV2(
+                brief_title="Plan Live EPL",
+                brand_name="Plateforme Bet 1",
+                target_segment="Parieurs Sportifs Fidèles · Critique",
+                eligible_critical_players=42,
+                responsible_gambling_excluded_count=7,
+                recommended_lever="Pari Flash Live (+10 % gains)",
+                campaign_objective="Réactiver autour d'Arsenal vs Liverpool.",
+                mechanics=["Cibler hors RG"],
+                local_payment_integration=["EcoCash"],
+                operational_instructions=["Envoyer le SMS"],
+                compliance_guardrails=["Hors RG"],
+                featured_matches=[
+                    MatchRecommendation(
+                        match_label="Arsenal vs Liverpool",
+                        competition="Premier League",
+                        kickoff_time_utc="2026-12-28T18:00:00Z",
+                        suggested_odds_angle="1: 2.15 / X: 3.30 / 2: 3.10",
+                        campaign_hook="Affiche en direct très serrée !",
+                    )
+                ],
+                sms_draft=SmsCampaignDraft(
+                    sms_text="Arsenal vs Liverpool est en direct !",
+                    target_url="https://play.kora.ai",
+                    featured_match="Arsenal vs Liverpool",
+                ),
+                kpis=CampaignKPIs(
+                    primary_metric="Réactivation 14j",
+                    target_horizon_days=14,
+                    success_criteria=["+10%"],
+                ),
+            )
+            brief_casino = brief_foot.model_copy(
+                update={
+                    "brief_title": "Soirée Casino VIP",
+                    "target_segment": "Passionnés Casino & Crash Games · Modéré",
+                    "recommended_lever": "Bonus Crash & Aviator 100 %",
+                }
+            )
+            p_foot = export_campaign_poster(
+                brief=brief_foot,
+                output_path=root / "foot.png",
+                brand_meta=brand,
+                featured_match_raw={
+                    "competition": "Premier League",
+                    "home_team": "Arsenal",
+                    "away_team": "Liverpool",
+                    "match_status": "live",
+                    "live_score": {"home": 2, "away": 1},
+                    "odds": {"1": 2.15, "X": 3.30, "2": 3.10},
+                    "kickoff_at_utc": "2026-12-28T18:00:00Z",
+                },
+                kpi_meta={"language": "fr", "risk_scope": "Critique"},
+            )
+            p_casino = export_campaign_poster(
+                brief=brief_casino,
+                output_path=root / "casino.png",
+                brand_meta=brand,
+                featured_match_raw={
+                    "competition": "NBA",
+                    "home_team": "Lakers",
+                    "away_team": "Celtics",
+                    "match_status": "upcoming",
+                    "odds": {"1": 1.85, "X": None, "2": 2.05},
+                    "kickoff_at_utc": "2026-12-29T01:00:00Z",
+                },
+                kpi_meta={"language": "en", "risk_scope": "Modéré"},
+                promo_note="Up to $10 instant cashback on Crash & Aviator!",
+            )
+            bytes_foot = p_foot.read_bytes()
+            bytes_casino = p_casino.read_bytes()
+            self.assertTrue(bytes_foot.startswith(b"\x89PNG"))
+            self.assertTrue(bytes_casino.startswith(b"\x89PNG"))
+            self.assertNotEqual(bytes_foot, bytes_casino)
 
 
 if __name__ == "__main__":

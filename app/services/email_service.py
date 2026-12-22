@@ -195,6 +195,10 @@ def _deliver_single_recipient(
     msg["From"] = cfg.smtp_from or cfg.smtp_user or f"crm-{tenant['slug']}@kora.ai"
     msg["To"] = recipient_email
 
+    poster_raw = str(cmp_row.get("banner_image_path") or blob.get("poster_path") or "")
+    poster_path = Path(poster_raw) if poster_raw else None
+    has_poster = bool(poster_path and poster_path.is_file())
+
     body_lines = [
         f"Plateforme : {platform_line}",
         f"Segment ciblé : {cmp_row['target_segment']}",
@@ -206,6 +210,9 @@ def _deliver_single_recipient(
         "SMS prêt pour envoi :",
         f"{cmp_row['sms_text']}",
     ]
+    if has_poster:
+        body_lines.append("")
+        body_lines.append("Affiche visuelle de la campagne incluse en pièce jointe (PNG).")
     msg.set_content("\n".join(body_lines))
 
     attached_files: list[str] = []
@@ -230,6 +237,15 @@ def _deliver_single_recipient(
                 filename=excel_path.name,
             )
             attached_files.append(excel_path.name)
+
+    if has_poster and poster_path is not None:
+        msg.add_attachment(
+            poster_path.read_bytes(),
+            maintype="image",
+            subtype="png",
+            filename=poster_path.name,
+        )
+        attached_files.append(poster_path.name)
 
     sent_at = _utc_now_iso()
     smtp_ready = bool(cfg.smtp_host and cfg.smtp_user and cfg.smtp_password)

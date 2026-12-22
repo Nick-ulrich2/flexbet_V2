@@ -19,6 +19,7 @@ import {
   Download,
   FileSpreadsheet,
   FileText,
+  Image as ImageIcon,
   Loader2,
   Plus,
   Send,
@@ -766,6 +767,10 @@ export default function EmailsPage() {
                       {t("Liste des joueurs (Excel)", "Player list (Excel)")}
                     </span>
                   )}
+                  <span className="inline-flex items-center gap-1.5 rounded-lg border border-[#E5E7EB] bg-white px-3 py-1.5 text-xs font-medium text-[#121215]">
+                    <ImageIcon className="h-3.5 w-3.5 text-[#B10036]" />
+                    {t("Affiche de la campagne (PNG)", "Campaign poster (PNG)")}
+                  </span>
                 </div>
               </div>
             </div>

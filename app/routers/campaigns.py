@@ -99,11 +99,11 @@ def build_campaigns_router(app_runtime: AppRuntime) -> APIRouter:
     def _download_campaign_file(
         slug: str,
         campaign_id: str,
-        file_kind: Literal["pdf", "excel"],
+        file_kind: Literal["pdf", "excel", "poster"],
         authorization: str | None,
         cookie_token: str | None,
     ) -> FileResponse:
-        """Fonction commune pour télécharger soit le PDF soit l'Excel d'une campagne."""
+        """Fonction commune pour télécharger le PDF, l'Excel ou l'affiche PNG d'une campagne."""
         platform_slug, _token_data, _connected_user = app_runtime.authorize_workspace(slug, authorization, cookie_token)
         export_file_path = get_campaign_export_path(
             app_runtime.active_db_url,
@@ -114,6 +114,8 @@ def build_campaigns_router(app_runtime: AppRuntime) -> APIRouter:
 
         if file_kind == "pdf":
             media_type = "application/pdf"
+        elif file_kind == "poster":
+            media_type = "image/png"
         else:
             media_type = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
 
@@ -142,5 +144,15 @@ def build_campaigns_router(app_runtime: AppRuntime) -> APIRouter:
     ) -> FileResponse:
         """Télécharge la liste Excel des joueurs contactables (hors Jeu Responsable)."""
         return _download_campaign_file(slug, campaign_id, "excel", authorization, cookie_token)
+
+    @router.get("/api/v1/workspace/{slug}/campaigns/{campaign_id}/poster")
+    def workspace_campaign_poster(
+        slug: str,
+        campaign_id: str,
+        authorization: str | None = Header(default=None),
+        cookie_token: str | None = Cookie(default=None, alias=AUTH_COOKIE_NAME),
+    ) -> FileResponse:
+        """Télécharge ou affiche l'affiche marketing PNG générée pour la campagne."""
+        return _download_campaign_file(slug, campaign_id, "poster", authorization, cookie_token)
 
     return router

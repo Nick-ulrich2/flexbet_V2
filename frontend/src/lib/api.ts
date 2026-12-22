@@ -429,7 +429,7 @@ export async function downloadCampaignExport(
   slug: string,
   token: string,
   campaignId: string,
-  kind: "pdf" | "excel"
+  kind: "pdf" | "excel" | "poster"
 ): Promise<string> {
   const url = `${API_BASE_URL}/api/v1/workspace/${encodeURIComponent(slug)}/campaigns/${encodeURIComponent(campaignId)}/${kind}`;
   let response: Response;
@@ -456,7 +456,7 @@ export async function downloadCampaignExport(
   }
 
   const blob = await response.blob();
-  const ext = kind === "pdf" ? "pdf" : "xlsx";
+  const ext = kind === "pdf" ? "pdf" : kind === "poster" ? "png" : "xlsx";
   const disposition = response.headers.get("content-disposition") || "";
   const match = /filename="([^"]+)"/i.exec(disposition);
   const filename = match?.[1] || `${slug}_${campaignId}.${ext}`;
@@ -469,6 +469,30 @@ export async function downloadCampaignExport(
   link.remove();
   window.URL.revokeObjectURL(blobUrl);
   return filename;
+}
+
+export async function fetchCampaignPosterUrl(
+  slug: string,
+  token: string,
+  campaignId: string
+): Promise<string | null> {
+  const url = `${API_BASE_URL}/api/v1/workspace/${encodeURIComponent(slug)}/campaigns/${encodeURIComponent(campaignId)}/poster`;
+  try {
+    const response = await fetch(url, {
+      method: "GET",
+      credentials: "include",
+      headers: {
+        Authorization: `Bearer ${token}`,
+      },
+    });
+    if (!response.ok) {
+      return null;
+    }
+    const blob = await response.blob();
+    return window.URL.createObjectURL(blob);
+  } catch {
+    return null;
+  }
 }
 
 export async function fetchEmailSchedules(

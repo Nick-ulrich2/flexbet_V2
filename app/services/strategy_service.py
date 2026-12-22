@@ -24,6 +24,7 @@ from typing import Any, Callable, Literal
 from app.ai.client import generate_structured_output
 from app.ai.excel_exporter import export_targets_to_excel
 from app.ai.pdf_exporter import export_brief_to_pdf
+from app.ai.poster_exporter import export_campaign_poster
 from app.ai.schemas import (
     CampaignGenerateRequest,
     CampaignKPIs,
@@ -76,7 +77,7 @@ def _prune_old_exports(export_dir: Path, max_age_days: int = 30) -> int:
     for file_path in export_dir.iterdir():
         if not file_path.is_file():
             continue
-        if file_path.suffix.lower() not in {".pdf", ".xlsx", ".eml"}:
+        if file_path.suffix.lower() not in {".pdf", ".xlsx", ".eml", ".png"}:
             continue
         try:
             if file_path.stat().st_mtime < cutoff_epoch:
@@ -481,6 +482,7 @@ Rédige le MarketingBriefV2 complet pour cette enseigne :
     stem = f"{_utc_stamp()}_{_slugify(persona_label)}"
     pdf_path = out_dir / f"{stem}.pdf"
     excel_path = out_dir / f"{stem}_cibles.xlsx"
+    poster_path = out_dir / f"{stem}_affiche.png"
 
     kpi_meta = {
         "target_segment": brief.target_segment,
@@ -500,6 +502,17 @@ Rédige le MarketingBriefV2 complet pour cette enseigne :
         brand_meta=tenant,
         summary_stats=kpi_meta,
     )
+
+    lead_match_raw = chosen_match if chosen_match is not None else (matches[0] if matches else None)
+    export_campaign_poster(
+        brief=brief,
+        output_path=poster_path,
+        brand_meta=tenant,
+        featured_match_raw=lead_match_raw,
+        kpi_meta=kpi_meta,
+        promo_note=(req.promo_note or ""),
+        enable_ai_backdrop=(generator_fn is None),
+    )
     _prune_old_exports(out_dir, max_age_days=30)
 
     campaign_id = f"cmp_{uuid.uuid4().hex[:12]}"
@@ -508,6 +521,7 @@ Rédige le MarketingBriefV2 complet pour cette enseigne :
         "brief": brief.model_dump(),
         "kpi_meta": kpi_meta,
         "excel_path": str(excel_path),
+        "poster_path": str(poster_path),
         "exported_targets_count": len(export_rows),
     }
 
@@ -516,8 +530,8 @@ Rédige le MarketingBriefV2 complet pour cette enseigne :
             """
             INSERT INTO campaigns (
                 id, tenant_id, title, target_segment, brief_json,
-                sms_text, sms_target_url, pdf_path, model_used, created_at_utc
-            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                sms_text, sms_target_url, banner_image_path, pdf_path, model_used, created_at_utc
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
             """,
             (
                 campaign_id,
@@ -527,6 +541,7 @@ Rédige le MarketingBriefV2 complet pour cette enseigne :
                 json.dumps(stored_blob, ensure_ascii=False),
                 brief.sms_draft.sms_text,
                 brief.sms_draft.target_url,
+                str(poster_path),
                 str(pdf_path),
                 model_used,
                 created_at,
@@ -542,6 +557,7 @@ Rédige le MarketingBriefV2 complet pour cette enseigne :
         "exported_targets_count": len(export_rows),
         "pdf_path": str(pdf_path),
         "excel_path": str(excel_path),
+        "poster_path": str(poster_path),
         "sms_meta": sms_meta,
         "kpi_meta": kpi_meta,
         "brief": brief.model_dump(),
@@ -563,7 +579,7 @@ def list_tenant_campaigns(db_target: str | Path, tenant_slug: str, limit: int = 
         rows = conn.execute(
             """
             SELECT id, title, target_segment, brief_json, sms_text, sms_target_url,
-                   pdf_path, model_used, created_at_utc
+                   banner_image_path, pdf_path, model_used, created_at_utc
             FROM campaigns
             WHERE tenant_id = ?
             ORDER BY created_at_utc DESC
@@ -584,6 +600,7 @@ def list_tenant_campaigns(db_target: str | Path, tenant_slug: str, limit: int = 
                 "sms_target_url": r["sms_target_url"],
                 "pdf_path": r["pdf_path"],
                 "excel_path": blob.get("excel_path", ""),
+                "poster_path": str(r["banner_image_path"] or blob.get("poster_path", "")),
                 "exported_targets_count": blob.get("exported_targets_count", 0),
                 "model_used": r["model_used"],
                 "brief": blob.get("brief", {}),
@@ -599,9 +616,9 @@ def get_campaign_export_path(
     db_target: str | Path,
     tenant_slug: str,
     campaign_id: str,
-    kind: Literal["pdf", "excel"],
+    kind: Literal["pdf", "excel", "poster"],
 ) -> Path:
-    """Résout le chemin du fichier PDF ou Excel en vérifiant le cloisonnement par marque."""
+    """Résout le chemin du fichier PDF, Excel ou Affiche PNG en vérifiant le cloisonnement par marque."""
     clean_slug = tenant_slug.strip().lower()
     with get_connection(db_target) as conn:
         tenant = conn.execute(
@@ -612,7 +629,7 @@ def get_campaign_export_path(
             raise CollectorError(f"Plateforme introuvable : {tenant_slug}", status_code=404)
 
         row = conn.execute(
-            "SELECT pdf_path, brief_json FROM campaigns WHERE id = ? AND tenant_id = ?",
+            "SELECT pdf_path, banner_image_path, brief_json FROM campaigns WHERE id = ? AND tenant_id = ?",
             (campaign_id, tenant["id"]),
         ).fetchone()
         if row is None:
@@ -620,6 +637,9 @@ def get_campaign_export_path(
 
     if kind == "pdf":
         file_path = Path(str(row["pdf_path"] or ""))
+    elif kind == "poster":
+        blob = json.loads(row["brief_json"] or "{}")
+        file_path = Path(str(row["banner_image_path"] or blob.get("poster_path") or ""))
     else:
         blob = json.loads(row["brief_json"] or "{}")
         file_path = Path(str(blob.get("excel_path") or ""))
