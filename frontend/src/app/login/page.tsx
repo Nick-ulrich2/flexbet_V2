@@ -275,11 +275,12 @@ export default function LoginPage() {
             {/* Logo Kora */}
             <div className="mb-20 flex items-center justify-center">
               <Image
-                src="/brands/kora.png"
+                src="/brands/kora.png?v=2"
                 alt="Kora"
                 width={440}
                 height={110}
                 priority
+                unoptimized
                 className="h-16 sm:h-20 lg:h-24 w-auto max-w-[340px] object-contain"
               />
             </div>

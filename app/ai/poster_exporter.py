@@ -19,8 +19,10 @@ CONTEXTE DANS LE PROJET :
 from __future__ import annotations
 
 import io
+import json
 import logging
 import re
+import secrets
 import zlib
 from datetime import datetime
 from pathlib import Path
@@ -37,21 +39,95 @@ logger = logging.getLogger(__name__)
 POSTER_WIDTH = 1200
 POSTER_HEIGHT = 675
 DEFAULT_UNSPLASH_CACHE_DIR = PROJECT_ROOT / "data" / "cache" / "unsplash"
-PosterLayout = Literal["matchday_stadium", "diagonal_split", "live_electric"]
+PosterLayout = Literal[
+    "matchday_stadium",
+    "diagonal_split",
+    "diagonal_split_reverse",
+    "center_hero",
+    "live_electric",
+]
+_ALL_LAYOUTS: tuple[PosterLayout, ...] = (
+    "matchday_stadium",
+    "diagonal_split",
+    "diagonal_split_reverse",
+    "center_hero",
+    "live_electric",
+)
+_RECENT_IDS_FILE = "_recent_ids.json"
+_MAX_RECENT_IDS = 30
+_MAX_CACHED_IMAGES = 150
+_LAST_LAYOUT_USED: str | None = None
 
-# Requêtes Unsplash volontairement lumineuses et ambiancées (zéro mot-clé "dark" qui ternit l'affiche).
-_UNSPLASH_QUERIES: dict[str, str] = {
-    "american_football": "american football stadium crowd green field lights",
-    "football": "soccer stadium green pitch cheering crowd daylight",
-    "basketball": "basketball arena bright court crowd game",
-    "tennis": "tennis stadium bright sunny court match",
-    "combat": "boxing arena spotlight ring crowd action",
-    "hockey": "ice hockey arena bright rink game crowd",
-    "rugby": "rugby stadium green field crowd match",
-    "cricket": "cricket stadium sunny crowd green pitch",
-    "baseball": "baseball stadium sunny green field crowd",
-    "casino": "bright vibrant casino neon lights celebration",
-    "vip": "modern sports stadium floodlights packed crowd",
+# Plusieurs requêtes Unsplash lumineuses par sport (accès à des centaines/milliers de photos variées).
+_UNSPLASH_QUERY_POOLS: dict[str, list[str]] = {
+    "american_football": [
+        "american football stadium crowd green field",
+        "college football game stadium lights fans",
+        "football field kickoff sunset stadium",
+        "nfl football player turf stadium action",
+    ],
+    "football": [
+        "soccer stadium green pitch cheering crowd",
+        "football stadium daylight match fans",
+        "soccer ball grass field stadium lights",
+        "football arena supporters packed stands",
+        "soccer match kickoff stadium atmosphere",
+        "football stadium aerial view pitch green",
+    ],
+    "basketball": [
+        "basketball arena bright court crowd game",
+        "basketball hoop indoor arena lights",
+        "basketball court hardwood stadium match",
+        "basketball game crowd cheering arena",
+    ],
+    "tennis": [
+        "tennis stadium bright sunny court match",
+        "tennis court clay green stadium crowd",
+        "tennis match outdoor arena daylight",
+        "tennis ball net court stadium sunny",
+    ],
+    "combat": [
+        "boxing arena spotlight ring crowd action",
+        "boxing ring lights fight night stadium",
+        "mma arena octagon spotlight crowd",
+        "boxing gloves ring dramatic sports",
+    ],
+    "hockey": [
+        "ice hockey arena bright rink game crowd",
+        "hockey stadium ice rink floodlights",
+        "ice hockey match players rink arena",
+        "hockey rink spectators stadium bright",
+    ],
+    "rugby": [
+        "rugby stadium green field crowd match",
+        "rugby pitch floodlights supporters stands",
+        "rugby ball grass stadium sunny game",
+        "rugby match action green turf crowd",
+    ],
+    "cricket": [
+        "cricket stadium sunny crowd green pitch",
+        "cricket match oval stadium daylight",
+        "cricket stadium floodlights evening crowd",
+        "cricket pitch players arena supporters",
+    ],
+    "baseball": [
+        "baseball stadium sunny green field crowd",
+        "baseball ballpark evening lights fans",
+        "baseball diamond field packed stadium",
+        "baseball game daylight stadium atmosphere",
+    ],
+    "casino": [
+        "bright vibrant casino neon lights celebration",
+        "roulette table casino lights luxury",
+        "poker chips casino golden bright lights",
+        "slot machine colorful lights entertainment",
+    ],
+    "vip": [
+        "modern sports stadium floodlights packed crowd",
+        "championship trophy bright arena spotlight",
+        "luxury stadium lounge match view crowd",
+        "grand sports arena lights celebration",
+    ],
 }
 
 _FORBIDDEN_CRM_TERMS = (
@@ -269,13 +345,28 @@ def _choose_layout(
     is_live: bool,
     layout_override: PosterLayout | None = None,
 ) -> PosterLayout:
-    """Alterne dynamiquement entre 3 mises en page pros de flyers sportifs."""
-    if layout_override in ("matchday_stadium", "diagonal_split", "live_electric"):
+    """Alterne dynamiquement entre 5 mises en page distinctes sans répéter la précédente."""
+    global _LAST_LAYOUT_USED
+    if layout_override in _ALL_LAYOUTS:
+        _LAST_LAYOUT_USED = layout_override
         return layout_override
-    if is_live or theme_name in ("casino", "vip"):
-        return "live_electric"
-    seed = zlib.crc32((fixture_title or theme_name).encode("utf-8"))
-    return ("matchday_stadium", "diagonal_split")[seed % 2]
+
+    if is_live:
+        candidates: list[PosterLayout] = ["live_electric", "center_hero", "matchday_stadium"]
+    elif theme_name in ("casino", "vip"):
+        candidates = ["live_electric", "center_hero", "diagonal_split_reverse"]
+    else:
+        candidates = [
+            "matchday_stadium",
+            "diagonal_split",
+            "diagonal_split_reverse",
+            "center_hero",
+        ]
+
+    non_repeating = [c for c in candidates if c != _LAST_LAYOUT_USED] or candidates
+    chosen = secrets.choice(non_repeating)
+    _LAST_LAYOUT_USED = chosen
+    return chosen
 
 
 def _composite_shapes(canvas: Image.Image, draw_fn) -> Image.Image:
@@ -293,6 +384,48 @@ def _boost_photo_vibrancy(img: Image.Image) -> Image.Image:
     return ImageEnhance.Contrast(saturated).enhance(1.08)
 
 
+def _load_recent_photo_ids(cache_dir: Path) -> list[str]:
+    """Lit les derniers identifiants photo utilisés pour éviter les répétitions."""
+    reg_path = cache_dir / _RECENT_IDS_FILE
+    if not reg_path.exists():
+        return []
+    try:
+        data = json.loads(reg_path.read_text(encoding="utf-8"))
+        if isinstance(data, list):
+            return [str(x) for x in data[-_MAX_RECENT_IDS:]]
+    except (OSError, ValueError):
+        pass
+    return []
+
+
+def _record_recent_photo_id(cache_dir: Path, photo_id: str) -> None:
+    """Ajoute `photo_id` dans l'historique circulaire des 30 dernières affiches."""
+    try:
+        cache_dir.mkdir(parents=True, exist_ok=True)
+        recent = [x for x in _load_recent_photo_ids(cache_dir) if x != photo_id]
+        recent.append(photo_id)
+        (cache_dir / _RECENT_IDS_FILE).write_text(
+            json.dumps(recent[-_MAX_RECENT_IDS:], ensure_ascii=False),
+            encoding="utf-8",
+        )
+    except OSError:
+        pass
+
+
+def _prune_unsplash_cache(cache_dir: Path, max_files: int = _MAX_CACHED_IMAGES) -> None:
+    """Conserve les `max_files` photos les plus récentes pour ne pas saturer le disque."""
+    try:
+        images = sorted(
+            (p for p in cache_dir.glob("*.jpg") if p.is_file()),
+            key=lambda p: p.stat().st_mtime,
+            reverse=True,
+        )
+        for stale in images[max_files:]:
+            stale.unlink(missing_ok=True)
+    except OSError:
+        pass
+
+
 def _fetch_unsplash_backdrop(
     theme_name: str,
     competition: str,
@@ -300,23 +433,32 @@ def _fetch_unsplash_backdrop(
     settings: Settings,
     cache_dir: Path | None = None,
 ) -> Image.Image | None:
-    """Récupère une photo lumineuse via Unsplash API avec cache local `v2_` par thème."""
+    """Récupère une photo fraîche et variée via Unsplash (multi-requêtes + pagination + anti-répétition)."""
     resolved_cache = cache_dir or DEFAULT_UNSPLASH_CACHE_DIR
     access_key = (settings.unsplash_access_key or "").strip()
-    query = _UNSPLASH_QUERIES.get(theme_name, f"{competition} stadium crowd bright".strip())
-    seed = zlib.crc32((fixture_title or competition or theme_name).encode("utf-8"))
+    query_pool = _UNSPLASH_QUERY_POOLS.get(
+        theme_name,
+        [f"{competition} stadium crowd bright".strip(), "sports stadium fans green pitch"],
+    )
+    query = secrets.choice(query_pool)
 
     def _pick_local_cached() -> Image.Image | None:
         if not resolved_cache.exists():
             return None
-        # Priorité aux photos v2 lumineuses ; fallback sur tout cache si hors ligne.
         cached_files = sorted(resolved_cache.glob(f"v2_{theme_name}_*.jpg"))
         if not cached_files:
             cached_files = sorted(resolved_cache.glob(f"{theme_name}_*.jpg"))
         if not cached_files:
             return None
-        chosen = cached_files[seed % len(cached_files)]
+        recent_ids = set(_load_recent_photo_ids(resolved_cache))
+        fresh = [
+            f for f in cached_files
+            if re.sub(r"^(?:v2_)?" + re.escape(theme_name) + r"_", "", f.stem) not in recent_ids
+        ]
+        chosen = secrets.choice(fresh or cached_files)
         try:
+            chosen_id = re.sub(r"^(?:v2_)?" + re.escape(theme_name) + r"_", "", chosen.stem)
+            _record_recent_photo_id(resolved_cache, chosen_id)
             with Image.open(chosen) as img:
                 fitted = ImageOps.fit(img.convert("RGB"), (POSTER_WIDTH, POSTER_HEIGHT), Image.Resampling.LANCZOS)
                 return _boost_photo_vibrancy(fitted)
@@ -332,13 +474,15 @@ def _fetch_unsplash_backdrop(
             "Authorization": f"Client-ID {access_key}",
             "Accept-Version": "v1",
         }
-        params = {
-            "query": query,
-            "orientation": "landscape",
-            "per_page": 10,
-            "content_filter": "high",
-        }
+        page = 1 + secrets.randbelow(6)
         with httpx.Client(timeout=6.0) as client:
+            params = {
+                "query": query,
+                "orientation": "landscape",
+                "per_page": 30,
+                "page": page,
+                "content_filter": "high",
+            }
             resp = client.get("https://api.unsplash.com/search/photos", headers=headers, params=params)
             if resp.status_code != 200:
                 logger.warning(
@@ -347,15 +491,33 @@ def _fetch_unsplash_backdrop(
                     query,
                 )
                 return _pick_local_cached()
-            results = (resp.json() or {}).get("results") or []
+            payload = resp.json() or {}
+            results = payload.get("results") or []
+            total_pages = int(payload.get("total_pages") or 1)
+            # Si la page tirée dépasse le nombre total disponible, relancer proprement sur la page 1.
+            if not results and page > 1 and total_pages >= 1:
+                params["page"] = 1
+                resp = client.get("https://api.unsplash.com/search/photos", headers=headers, params=params)
+                if resp.status_code == 200:
+                    results = (resp.json() or {}).get("results") or []
             if not results:
                 return _pick_local_cached()
 
-            item = results[seed % len(results)]
-            raw_id = str(item.get("id") or "photo")
-            photo_id = re.sub(r"[^a-zA-Z0-9_-]", "", raw_id)[:32] or "photo"
+            recent_ids = set(_load_recent_photo_ids(resolved_cache))
+            cleaned_items: list[tuple[str, dict[str, Any]]] = []
+            for raw_item in results:
+                raw_id = str(raw_item.get("id") or "")
+                pid = re.sub(r"[^a-zA-Z0-9_-]", "", raw_id)[:32]
+                if pid:
+                    cleaned_items.append((pid, raw_item))
+            if not cleaned_items:
+                return _pick_local_cached()
+
+            unseen_items = [(pid, it) for pid, it in cleaned_items if pid not in recent_ids]
+            photo_id, item = secrets.choice(unseen_items or cleaned_items)
             cached_path = resolved_cache / f"v2_{theme_name}_{photo_id}.jpg"
             if cached_path.exists() and cached_path.stat().st_size > 1000:
+                _record_recent_photo_id(resolved_cache, photo_id)
                 with Image.open(cached_path) as img:
                     fitted = ImageOps.fit(img.convert("RGB"), (POSTER_WIDTH, POSTER_HEIGHT), Image.Resampling.LANCZOS)
                     return _boost_photo_vibrancy(fitted)
@@ -371,6 +533,8 @@ def _fetch_unsplash_backdrop(
             with Image.open(io.BytesIO(img_resp.content)) as loaded:
                 fitted = ImageOps.fit(loaded.convert("RGB"), (POSTER_WIDTH, POSTER_HEIGHT), Image.Resampling.LANCZOS)
             fitted.save(cached_path, "JPEG", quality=88, optimize=True)
+            _record_recent_photo_id(resolved_cache, photo_id)
+            _prune_unsplash_cache(resolved_cache)
             return _boost_photo_vibrancy(fitted)
     except Exception as exc:
         logger.debug("Unsplash indisponible (%s) : repli cache/studio.", exc)
@@ -448,8 +612,7 @@ def _resolve_b2c_poster_copy(
     pool = _B2C_VARIANTS_EN if is_en else _B2C_VARIANTS_FR
     bucket_key = "live" if is_live else (theme_name if theme_name in pool else "general")
     variants = pool[bucket_key]
-    seed = zlib.crc32(f"{fixture_title}|{comp_clean}|{theme_name}".encode("utf-8"))
-    headline, sub_tpl, cta = variants[seed % len(variants)]
+    headline, sub_tpl, cta = secrets.choice(variants)
     headline = headline.format(comp=comp_clean)
     subline = clean_promo or sub_tpl.format(comp=comp_clean)
     if clean_promo:
@@ -1138,6 +1301,204 @@ def _render_live_electric(
     return _draw_footer_strip(canvas, payments, platform_label, is_en)
 
 
+def _render_diagonal_split_reverse(
+    base_bg: Image.Image,
+    brand_meta: dict[str, Any],
+    competition: str,
+    kickoff_label: str,
+    team_a: str,
+    team_b: str,
+    odds_map: dict[str, Any],
+    b2c_headline: str,
+    b2c_subline: str,
+    b2c_cta: str,
+    accent_rgb: tuple[int, int, int],
+    is_live: bool,
+    live_score: dict[str, Any] | None,
+    is_vip: bool,
+    payments: list[str],
+    platform_label: str,
+    is_en: bool,
+) -> Image.Image:
+    """Layout 4 : Coupe diagonale inversée (pan couleur vive à gauche + photo sportive lumineuse à droite)."""
+    canvas = base_bg.convert("RGBA")
+
+    # Voile léger en haut à droite pour détacher un éventuel badge Live/VIP.
+    top_shade = Image.new("RGBA", (1, 160))
+    tp = top_shade.load()
+    for y in range(160):
+        tp[0, y] = (10, 14, 22, int(95 * (1.0 - y / 160.0)))
+    canvas.alpha_composite(top_shade.resize((POSTER_WIDTH, 160), Image.Resampling.BILINEAR), (0, 0))
+
+    cut_top_x = 595
+    cut_bot_x = 735
+    canvas = _composite_shapes(
+        canvas,
+        lambda d: (
+            d.polygon(
+                [(0, 0), (cut_top_x, 0), (cut_bot_x, POSTER_HEIGHT), (0, POSTER_HEIGHT)],
+                fill=(*accent_rgb, 250),
+            ),
+            d.polygon(
+                [(cut_top_x - 4, 0), (cut_top_x + 10, 0), (cut_bot_x + 10, POSTER_HEIGHT), (cut_bot_x - 4, POSTER_HEIGHT)],
+                fill=(255, 255, 255, 255),
+            ),
+        ),
+    )
+    canvas = _composite_shapes(
+        canvas,
+        lambda d: d.polygon(
+            [(140, 0), (320, 0), (500, POSTER_HEIGHT), (320, POSTER_HEIGHT)],
+            fill=(255, 255, 255, 18),
+        ),
+    )
+
+    # Logo transparent sur la photo à droite pour que le R rouge reste parfaitement visible.
+    canvas = _paste_logo_transparent(canvas, brand_meta.get("logo_path"), x=POSTER_WIDTH - 208, y=30, max_w=160, max_h=44)
+    canvas = _draw_live_or_vip_badge(canvas, is_live, live_score, is_vip, is_en, right_x=560, top_y=32)
+
+    lx = 48
+    comp_parts = [competition.upper()]
+    if kickoff_label:
+        comp_parts.append(kickoff_label)
+    comp_txt = " · ".join(comp_parts)[:42]
+    comp_font = _load_font(15, style="bold")
+    tb = ImageDraw.Draw(canvas).textbbox((0, 0), comp_txt, font=comp_font)
+    comp_w = (tb[2] - tb[0]) + 28
+    canvas = _composite_shapes(
+        canvas,
+        lambda d: d.rounded_rectangle([lx, 96, lx + comp_w, 128], radius=6, fill=(255, 255, 255, 244)),
+    )
+    ImageDraw.Draw(canvas).text((lx + 14, 112), comp_txt, font=comp_font, fill=(*accent_rgb, 255), anchor="lm")
+
+    measure = ImageDraw.Draw(canvas)
+    y_cur = 148
+    font_a = _fit_display_font(measure, team_a.upper(), max_width=510, start_size=56, min_size=32)
+    canvas = _draw_shadow_text(canvas, (lx, y_cur), team_a.upper(), font_a, shadow_offset=(2, 3))
+    bb_a = measure.textbbox((0, 0), team_a.upper(), font=font_a)
+    y_cur += bb_a[3] + 10
+    if team_b:
+        ImageDraw.Draw(canvas).text((lx, y_cur), "VS", font=_load_font(22, style="display"), fill=(255, 232, 235, 245))
+        y_cur += 28
+        font_b = _fit_display_font(measure, team_b.upper(), max_width=510, start_size=56, min_size=32)
+        canvas = _draw_shadow_text(canvas, (lx, y_cur), team_b.upper(), font_b, shadow_offset=(2, 3))
+        bb_b = measure.textbbox((0, 0), team_b.upper(), font=font_b)
+        y_cur += bb_b[3] + 24
+
+    odds_y = max(y_cur + 18, 308)
+    canvas = _draw_odds_row(canvas, odds_map, anchor_x=lx, y=odds_y, accent_rgb=accent_rgb, is_en=is_en, align_right=False, light_cards=True)
+
+    draw = ImageDraw.Draw(canvas)
+    copy_y = odds_y + 102
+    h_font = _load_font(28, style="display")
+    s_font = _load_font(17, style="bold")
+    hl = _wrap_text(draw, b2c_headline, h_font, max_width=520, max_lines=1)
+    if hl:
+        draw.text((lx, copy_y), hl[0], font=h_font, fill=(255, 255, 255, 255))
+        copy_y += 38
+    for ln in _wrap_text(draw, b2c_subline, s_font, max_width=510, max_lines=2):
+        draw.text((lx, copy_y), ln, font=s_font, fill=(255, 242, 244, 245))
+        copy_y += 24
+
+    canvas = _draw_cta_pill(canvas, right_x=310, center_y=568, label=b2c_cta, fill_rgb=(255, 255, 255), text_rgb=accent_rgb)
+    return _draw_footer_strip(canvas, payments, platform_label, is_en)
+
+
+def _render_center_hero(
+    base_bg: Image.Image,
+    brand_meta: dict[str, Any],
+    competition: str,
+    kickoff_label: str,
+    team_a: str,
+    team_b: str,
+    odds_map: dict[str, Any],
+    b2c_headline: str,
+    b2c_subline: str,
+    b2c_cta: str,
+    accent_rgb: tuple[int, int, int],
+    is_live: bool,
+    live_score: dict[str, Any] | None,
+    is_vip: bool,
+    payments: list[str],
+    platform_label: str,
+    is_en: bool,
+) -> Image.Image:
+    """Layout 5 : Affiche centrée style finale TV (photo plein cadre, grand VS central, cotes & CTA centrés)."""
+    canvas = base_bg.convert("RGBA")
+
+    # Vignette radiale douce qui met le centre lumineux en valeur tout en garantissant la lisibilité.
+    vert = Image.new("RGBA", (1, POSTER_HEIGHT))
+    vp = vert.load()
+    for y in range(POSTER_HEIGHT):
+        r = y / float(POSTER_HEIGHT - 1)
+        alpha = int(125 * (1.0 - r / 0.25)) if r < 0.25 else (int(65 + ((r - 0.55) / 0.45) * 145) if r > 0.55 else 65)
+        vp[0, y] = (10, 14, 24, alpha)
+    canvas = Image.alpha_composite(canvas, vert.resize((POSTER_WIDTH, POSTER_HEIGHT), Image.Resampling.BILINEAR))
+
+    canvas = _paste_logo_transparent(canvas, brand_meta.get("logo_path"), x=48, y=30, max_w=155, max_h=44)
+    canvas = _draw_live_or_vip_badge(canvas, is_live, live_score, is_vip, is_en)
+
+    # Pastille compétition centrée en haut.
+    comp_parts = [competition.upper()]
+    if kickoff_label:
+        comp_parts.append(kickoff_label)
+    comp_txt = "   ·   ".join(comp_parts)[:56]
+    comp_font = _load_font(16, style="bold")
+    tb = ImageDraw.Draw(canvas).textbbox((0, 0), comp_txt, font=comp_font)
+    cw = (tb[2] - tb[0]) + 38
+    cx0 = (POSTER_WIDTH - cw) // 2
+    canvas = _composite_shapes(
+        canvas,
+        lambda d: d.rounded_rectangle([cx0, 96, cx0 + cw, 132], radius=18, fill=(*accent_rgb, 248), outline=(255, 255, 255, 175), width=2),
+    )
+    ImageDraw.Draw(canvas).text((POSTER_WIDTH // 2, 114), comp_txt, font=comp_font, fill=(255, 255, 255, 255), anchor="mm")
+
+    # Matchup centré géant : TEAM A   [VS]   TEAM B.
+    measure = ImageDraw.Draw(canvas)
+    if team_b:
+        full_vs = f"{team_a.upper()}   VS   {team_b.upper()}"
+        if len(full_vs) <= 28:
+            mf = _fit_display_font(measure, full_vs, max_width=1080, start_size=72, min_size=40)
+            canvas = _draw_shadow_text(canvas, (POSTER_WIDTH // 2, 198), full_vs, mf, anchor="mm")
+        else:
+            fa = _fit_display_font(measure, team_a.upper(), max_width=1040, start_size=56, min_size=34)
+            fb = _fit_display_font(measure, team_b.upper(), max_width=1040, start_size=56, min_size=34)
+            canvas = _draw_shadow_text(canvas, (POSTER_WIDTH // 2, 176), team_a.upper(), fa, anchor="mm")
+            canvas = _composite_shapes(
+                canvas,
+                lambda d: d.ellipse([POSTER_WIDTH // 2 - 26, 206, POSTER_WIDTH // 2 + 26, 258], fill=(255, 255, 255, 248)),
+            )
+            ImageDraw.Draw(canvas).text((POSTER_WIDTH // 2, 232), "VS", font=_load_font(22, style="display"), fill=(*accent_rgb, 255), anchor="mm")
+            canvas = _draw_shadow_text(canvas, (POSTER_WIDTH // 2, 286), team_b.upper(), fb, anchor="mm")
+    else:
+        mf = _fit_display_font(measure, team_a.upper(), max_width=1040, start_size=68, min_size=36)
+        canvas = _draw_shadow_text(canvas, (POSTER_WIDTH // 2, 210), team_a.upper(), mf, anchor="mm")
+
+    # Rangée de cotes centrée.
+    has_draw_odd = isinstance(odds_map.get("X"), (int, float))
+    odds_total_w = (96 * 3 + 12 * 2) if has_draw_odd else (114 * 2 + 12)
+    odds_x = (POSTER_WIDTH - odds_total_w) // 2
+    canvas = _draw_odds_row(canvas, odds_map, anchor_x=odds_x, y=346, accent_rgb=accent_rgb, is_en=is_en, align_right=False)
+
+    # Accroche B2C centrée + bouton CTA centré.
+    h_font = _load_font(34, style="display")
+    s_font = _load_font(19, style="bold")
+    hl = _wrap_text(ImageDraw.Draw(canvas), b2c_headline, h_font, max_width=940, max_lines=1)
+    if hl:
+        canvas = _draw_shadow_text(canvas, (POSTER_WIDTH // 2, 468), hl[0], h_font, anchor="mm")
+    sl = _wrap_text(ImageDraw.Draw(canvas), b2c_subline, s_font, max_width=920, max_lines=1)
+    if sl:
+        canvas = _draw_shadow_text(canvas, (POSTER_WIDTH // 2, 508), sl[0], s_font, fill=(241, 245, 249, 250), shadow_offset=(1, 2), anchor="mm")
+
+    # Bouton CTA centré.
+    btn_font = _load_font(20, style="display")
+    tb_btn = ImageDraw.Draw(canvas).textbbox((0, 0), b2c_cta, font=btn_font)
+    btn_w = max(215, (tb_btn[2] - tb_btn[0]) + 72)
+    canvas = _draw_cta_pill(canvas, right_x=(POSTER_WIDTH + btn_w) // 2, center_y=564, label=b2c_cta, fill_rgb=accent_rgb, text_rgb=(255, 255, 255))
+
+    return _draw_footer_strip(canvas, payments, platform_label, is_en)
+
+
 def export_campaign_poster(
     brief: MarketingBriefV2,
     output_path: Path,
@@ -1212,6 +1573,8 @@ def export_campaign_poster(
     renderer = {
         "matchday_stadium": _render_matchday_stadium,
         "diagonal_split": _render_diagonal_split,
+        "diagonal_split_reverse": _render_diagonal_split_reverse,
+        "center_hero": _render_center_hero,
         "live_electric": _render_live_electric,
     }[layout]
 

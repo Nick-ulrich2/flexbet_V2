@@ -126,7 +126,7 @@ describe("session storage & legacy migration", () => {
   });
 
   it("returns the expected brand logo path", () => {
-    assert.equal(getBrandLogoPath("plateforme-bet-1"), "/brands/kora.png");
+    assert.equal(getBrandLogoPath("plateforme-bet-1"), "/brands/kora.png?v=2");
     assert.equal(getBrandLogoPath("plateforme-bet-2"), "/brands/platform-2.png");
   });
 });

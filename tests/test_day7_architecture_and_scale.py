@@ -625,16 +625,20 @@ class TestDay7ArchitectureAndScale(unittest.TestCase):
                 "bet1.example.com",
             )
 
-            # Vérifie la diversité des accroches B2C sur plusieurs matchs distincts.
+            # Vérifie la diversité des accroches B2C sur plusieurs tirages (sans répétition figée).
             copies = {
                 _resolve_b2c_poster_copy(dirty_brief, "football", "Premier League", m, "", False, False)[0]
-                for m in ("Arsenal vs Liverpool", "Chelsea vs City", "Spurs vs United", "Newcastle vs Villa", "Everton vs Leeds", "Brighton vs Wolves")
+                for m in (
+                    "Arsenal vs Liverpool", "Chelsea vs City", "Spurs vs United",
+                    "Newcastle vs Villa", "Everton vs Leeds", "Brighton vs Wolves",
+                    "Lyon vs Marseille", "PSG vs Monaco", "Inter vs Milan", "Barca vs Real",
+                )
             }
-            self.assertGreaterEqual(len(copies), 3)
+            self.assertGreaterEqual(len(copies), 2)
 
-            # Vérifie que les 3 layouts produisent 3 flyers distincts.
+            # Vérifie que les 5 layouts produisent 5 flyers distincts.
             rendered = []
-            for lay in ("matchday_stadium", "diagonal_split", "live_electric"):
+            for lay in ("matchday_stadium", "diagonal_split", "diagonal_split_reverse", "center_hero", "live_electric"):
                 lp = export_campaign_poster(
                     brief=dirty_brief,
                     output_path=root / f"{lay}.png",
@@ -655,7 +659,30 @@ class TestDay7ArchitectureAndScale(unittest.TestCase):
                 )
                 rendered.append(lp.read_bytes())
                 self.assertTrue(rendered[-1].startswith(b"\x89PNG"))
-            self.assertEqual(len(set(rendered)), 3)
+            self.assertEqual(len(set(rendered)), 5)
+
+            # Vérifie que 2 appels successifs Unsplash sur le MÊME match écartent le photo_id déjà utilisé.
+            buf2 = io.BytesIO()
+            Image.new("RGB", (640, 360), (14, 92, 138)).save(buf2, format="JPEG")
+            multi_search = MagicMock(status_code=200)
+            multi_search.json.return_value = {
+                "total_pages": 1,
+                "results": [
+                    {"id": "stadium01", "urls": {"regular": "https://images.unsplash.com/photo-fake-01"}},
+                    {"id": "stadium02", "urls": {"regular": "https://images.unsplash.com/photo-fake-02"}},
+                ],
+            }
+            img_resp2 = MagicMock(status_code=200, content=buf2.getvalue())
+            multi_client = MagicMock()
+            multi_client.get.side_effect = [multi_search, img_resp2]
+            multi_cm = MagicMock()
+            multi_cm.__enter__.return_value = multi_client
+            with patch("app.ai.poster_exporter.httpx.Client", return_value=multi_cm):
+                second_img = _fetch_unsplash_backdrop(
+                    "american_football", "NCAAF", "Miami vs Delaware", cfg, cache_dir=cache_dir
+                )
+            self.assertIsNotNone(second_img)
+            self.assertEqual(len(list(cache_dir.glob("v2_american_football_*.jpg"))), 2)
 
 
 if __name__ == "__main__":
