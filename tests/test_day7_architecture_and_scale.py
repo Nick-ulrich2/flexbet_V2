@@ -16,11 +16,13 @@ from app.core.state_backend import DistributedRateLimiter, SharedCache
 from app.db.database import _prepare_sql_and_params, get_connection, init_database
 from app.main import create_app
 from app.routers.deps import AUTH_COOKIE_NAME
+from app.collector.base import BasePlatformScraper, MatchRecord, ScrapeBatch
 from app.services.auth_service import seed_default_users
 from app.ml.churn_engine import (
     CHURN_FEATURES,
     EUR_TO_USD,
     LEAKAGE_AND_EXCLUDED_COLS,
+    _prune_old_model_artifacts,
     prepare_usd_dataframe,
     train_and_score_tenant_churn,
 )
@@ -291,6 +293,93 @@ class TestDay7ArchitectureAndScale(unittest.TestCase):
 
                 after_logout = client.get("/api/v1/auth/me")
                 self.assertEqual(after_logout.status_code, 401)
+
+    def test_request_id_header_and_model_artifact_pruning(self) -> None:
+        with tempfile.TemporaryDirectory() as tmpdir:
+            root = Path(tmpdir)
+            db_url = f"sqlite:///{(root / 'obs.db').as_posix()}"
+            init_database(db_url)
+            asgi_app = create_app(database_url=db_url, enable_scheduler=False)
+
+            with TestClient(asgi_app) as client:
+                resp = client.get("/health")
+                self.assertEqual(resp.status_code, 200)
+                self.assertTrue(bool(resp.headers.get("x-request-id")))
+
+            models_dir = root / "models"
+            models_dir.mkdir()
+            for idx in range(5):
+                (models_dir / f"plateforme-bet-1_churn_v2.2026122{idx}.000000.joblib").write_bytes(b"ok")
+
+            removed = _prune_old_model_artifacts(models_dir, "plateforme-bet-1", keep_last=3)
+            self.assertEqual(removed, 2)
+            remaining = sorted(p.name for p in models_dir.glob("*.joblib"))
+            self.assertEqual(len(remaining), 3)
+            self.assertTrue(remaining[-1].endswith("20261224.000000.joblib"))
+
+    def test_gemini_failure_uses_deterministic_fallback_campaign(self) -> None:
+        class _MiniScraper(BasePlatformScraper):
+            def collect_all(self) -> ScrapeBatch:
+                return ScrapeBatch(
+                    matches=[
+                        MatchRecord(
+                            external_match_id="fb_match_1",
+                            competition="Premier League",
+                            home_team="Arsenal",
+                            away_team="Chelsea",
+                            kickoff_at_utc="2026-12-28T18:00:00Z",
+                            match_status="upcoming",
+                            odd_1=1.95,
+                            odd_x=3.40,
+                            odd_2=3.60,
+                        )
+                    ]
+                )
+
+        with tempfile.TemporaryDirectory() as tmpdir:
+            root = Path(tmpdir)
+            db_url = f"sqlite:///{(root / 'fb.db').as_posix()}"
+            csv_path = root / "players.csv"
+            _build_synthetic_players_csv(csv_path, n_unique=120)
+            init_database(db_url)
+            seed_default_users(db_url)
+
+            asgi_app = create_app(
+                database_url=db_url,
+                scraper_override=_MiniScraper("plateforme-bet-1"),
+                dataset_path_override=csv_path,
+                models_dir_override=root / "models",
+                exports_dir_override=root / "exports",
+                enable_scheduler=False,
+            )
+
+            with TestClient(asgi_app) as client:
+                login = client.post(
+                    "/api/v1/auth/login",
+                    json={
+                        "tenant_slug": "plateforme-bet-1",
+                        "email": "manager@bet-platform-1.local",
+                        "password": "BetPlat1#2026",
+                    },
+                )
+                self.assertEqual(login.status_code, 200)
+                client.post("/api/v1/workspace/plateforme-bet-1/churn/train")
+
+                with patch(
+                    "app.services.strategy_service.generate_structured_output",
+                    side_effect=RuntimeError("Simulated Gemini 503 outage"),
+                ):
+                    gen = client.post(
+                        "/api/v1/workspace/plateforme-bet-1/campaigns/generate",
+                        json={"target_persona": "ALL", "risk_scope": "at_risk", "language": "fr"},
+                    )
+
+                self.assertEqual(gen.status_code, 200)
+                body = gen.json()
+                self.assertEqual(body["model_used"], "deterministic-fallback-v2")
+                self.assertEqual(body["brief"]["brand_name"], "Plateforme Bet 1")
+                self.assertTrue(Path(body["pdf_path"]).exists())
+                self.assertTrue(Path(body["excel_path"]).exists())
 
 
 if __name__ == "__main__":

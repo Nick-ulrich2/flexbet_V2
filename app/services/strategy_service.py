@@ -15,15 +15,22 @@ from __future__ import annotations
 import json
 import logging
 import re
+import time
 import uuid
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any, Callable, Literal
 
 from app.ai.client import generate_structured_output
 from app.ai.excel_exporter import export_targets_to_excel
 from app.ai.pdf_exporter import export_brief_to_pdf
-from app.ai.schemas import CampaignGenerateRequest, MarketingBriefV2
+from app.ai.schemas import (
+    CampaignGenerateRequest,
+    CampaignKPIs,
+    MarketingBriefV2,
+    MatchRecommendation,
+    SmsCampaignDraft,
+)
 from app.core.config import PROJECT_ROOT
 from app.db.database import get_connection
 from app.services.churn_service import fetch_all_churn_targets, get_churn_summary
@@ -58,6 +65,159 @@ def _slugify(text: str) -> str:
 
 def _utc_stamp() -> str:
     return datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%SZ")
+
+
+def _prune_old_exports(export_dir: Path, max_age_days: int = 30) -> int:
+    """Supprime automatiquement les vieux exports (.pdf, .xlsx, .eml) pour limiter la rétention RGPD."""
+    if not export_dir.exists():
+        return 0
+    cutoff_epoch = (datetime.now(timezone.utc) - timedelta(days=max_age_days)).timestamp()
+    removed_count = 0
+    for file_path in export_dir.iterdir():
+        if not file_path.is_file():
+            continue
+        if file_path.suffix.lower() not in {".pdf", ".xlsx", ".eml"}:
+            continue
+        try:
+            if file_path.stat().st_mtime < cutoff_epoch:
+                file_path.unlink()
+                removed_count += 1
+        except OSError:
+            pass
+    return removed_count
+
+
+def _build_fallback_marketing_brief(
+    tenant: dict[str, Any],
+    persona_label: str,
+    risk_label: str,
+    eligible_targets_count: int,
+    excluded_rg: int,
+    lever: str,
+    promo_note: str | None,
+    brand_url: str,
+    payments: list[str],
+    top_drivers: list[str],
+    matches: list[dict[str, Any]],
+    is_en: bool,
+) -> MarketingBriefV2:
+    """Construit un plan d'action fiable sans IA si Gemini est indisponible (zéro crash démo)."""
+    featured: list[MatchRecommendation] = []
+    for match in matches[:3]:
+        label = f"{match['home_team']} vs {match['away_team']}"
+        odds = match.get("odds") or {}
+        odds_angle = f"1: {odds.get('1', '—')} / X: {odds.get('X', '—')} / 2: {odds.get('2', '—')}"
+        hook = (
+            f"Highlight fixture in {match['competition']} to reactivate dormant bettors."
+            if is_en
+            else f"Affiche phare de {match['competition']} pour relancer les joueurs dormants."
+        )
+        featured.append(
+            MatchRecommendation(
+                match_label=label,
+                competition=str(match["competition"]),
+                kickoff_time_utc=str(match.get("kickoff_at_utc") or "TBD"),
+                suggested_odds_angle=odds_angle,
+                campaign_hook=hook,
+            )
+        )
+
+    lead_match = featured[0].match_label if featured else "Top Match"
+    clean_promo = (promo_note or "").strip()
+    if is_en:
+        promo_tag = clean_promo or "[Add active platform promo/offer if needed]"
+        sms_text = (
+            f"{tenant['name']}: {lead_match} is live soon! Come back with {promo_tag} on {brand_url}"
+        )
+        return MarketingBriefV2(
+            brief_title=f"Retention Plan — {lead_match} ({persona_label})",
+            brand_name=str(tenant["name"]),
+            target_segment=f"{persona_label} · {risk_label}",
+            eligible_critical_players=eligible_targets_count,
+            responsible_gambling_excluded_count=excluded_rg,
+            recommended_lever=lever,
+            campaign_objective=(
+                f"Reactivate {eligible_targets_count} eligible players ({risk_label}) around {lead_match} "
+                f"while addressing key churn signals: {', '.join(top_drivers) or 'inactivity'}."
+            ),
+            mechanics=[
+                f"Focus messaging on {lead_match} with offer angle: {lever}.",
+                "Send SMS in a single 160-character batch after verifying any active promo tag.",
+                "Exclude 100% of Responsible Gaming flagged accounts before dispatch.",
+            ],
+            local_payment_integration=payments or ["Standard local deposit methods"],
+            operational_instructions=[
+                "Download the Excel target sheet and verify contact consent (opt-out list).",
+                "Adjust the SMS draft inside KoraIQ, then copy it to your SMS gateway.",
+                "Track player reactivation over the next 14 days against a control group.",
+            ],
+            compliance_guardrails=[
+                f"{excluded_rg} protected players (Responsible Gaming) are strictly excluded.",
+                "Never message the same player more than once within 7 days.",
+            ],
+            featured_matches=featured,
+            sms_draft=SmsCampaignDraft(
+                sms_text=sms_text[:320],
+                promo_placeholder_note="[Add active platform promo/offer if needed]",
+                target_url=brand_url,
+                featured_match=lead_match,
+            ),
+            kpis=CampaignKPIs(
+                primary_metric="14-day reactivation rate",
+                target_horizon_days=14,
+                success_criteria=[
+                    "Higher bet resumption rate vs non-contacted control group",
+                    "No increase in payment failures or support complaints",
+                ],
+            ),
+        )
+
+    promo_tag = clean_promo or "[Ajouter promo/offre dispo sur la plateforme si nécessaire]"
+    sms_text = (
+        f"{tenant['name']} : {lead_match} arrive ! Revenez jouer avec {promo_tag} sur {brand_url}"
+    )
+    return MarketingBriefV2(
+        brief_title=f"Plan de rétention — {lead_match} ({persona_label})",
+        brand_name=str(tenant["name"]),
+        target_segment=f"{persona_label} · {risk_label}",
+        eligible_critical_players=eligible_targets_count,
+        responsible_gambling_excluded_count=excluded_rg,
+        recommended_lever=lever,
+        campaign_objective=(
+            f"Réactiver {eligible_targets_count} joueurs éligibles ({risk_label}) autour de {lead_match} "
+            f"en répondant aux principaux freins : {', '.join(top_drivers) or 'inactivité'}."
+        ),
+        mechanics=[
+            f"Mettre en avant {lead_match} avec le levier : {lever}.",
+            "Adapter la balise promotionnelle puis valider la longueur SMS avant envoi.",
+            "Exclure strictement tous les joueurs protégés (Jeu Responsable).",
+        ],
+        local_payment_integration=payments or ["Moyens de paiement locaux standards"],
+        operational_instructions=[
+            "Télécharger le fichier Excel des cibles et vérifier les désinscriptions (STOP SMS).",
+            "Relire et ajuster le SMS dans KoraIQ avant de le copier vers votre outil d'envoi.",
+            "Mesurer le taux de reprise sous 14 jours face à un groupe témoin non contacté.",
+        ],
+        compliance_guardrails=[
+            f"{excluded_rg} joueurs protégés (Jeu Responsable) sont strictement exclus.",
+            "Limiter la fréquence à 1 SMS maximum par joueur tous les 7 jours.",
+        ],
+        featured_matches=featured,
+        sms_draft=SmsCampaignDraft(
+            sms_text=sms_text[:320],
+            promo_placeholder_note="[Ajouter promo/offre dispo sur la plateforme si nécessaire]",
+            target_url=brand_url,
+            featured_match=lead_match,
+        ),
+        kpis=CampaignKPIs(
+            primary_metric="Taux de réactivation sous 14 jours",
+            target_horizon_days=14,
+            success_criteria=[
+                "Taux de reprise supérieur au groupe témoin non sollicité",
+                "Aucune hausse des échecs de paiement ni des plaintes support",
+            ],
+        ),
+    )
 
 
 def generate_tenant_campaign(
@@ -265,10 +425,25 @@ Rédige le MarketingBriefV2 complet pour cette enseigne :
                 use_prod_fallback=req.use_prod_fallback,
             )
     except RuntimeError as exc:
-        raise CollectorError(
-            "Le service IA Gemini est momentanément surchargé. Réessayez dans quelques secondes.",
-            status_code=503,
-        ) from exc
+        logger.warning(
+            "Gemini indisponible (%s) — bascule sur le plan déterministe de secours.",
+            exc,
+        )
+        brief = _build_fallback_marketing_brief(
+            tenant=tenant,
+            persona_label=persona_label,
+            risk_label=risk_label,
+            eligible_targets_count=eligible_targets_count,
+            excluded_rg=excluded_rg,
+            lever=req.lever,
+            promo_note=req.promo_note,
+            brand_url=brand_url,
+            payments=payments,
+            top_drivers=top_drivers,
+            matches=matches,
+            is_en=is_en,
+        )
+        model_used = "deterministic-fallback-v2"
 
     # Garde-fous stricts : ne jamais laisser le LLM altérer les compteurs SQL ou laisser une URL .local
     brief.brand_name = str(tenant["name"])
@@ -325,6 +500,7 @@ Rédige le MarketingBriefV2 complet pour cette enseigne :
         brand_meta=tenant,
         summary_stats=kpi_meta,
     )
+    _prune_old_exports(out_dir, max_age_days=30)
 
     campaign_id = f"cmp_{uuid.uuid4().hex[:12]}"
     created_at = datetime.now(timezone.utc).isoformat()

@@ -1,9 +1,13 @@
-﻿$ErrorActionPreference = "Stop"
+﻿param(
+    [switch]$Rebuild
+)
+
+$ErrorActionPreference = "Stop"
 
 $RepoRoot = Split-Path -Parent $MyInvocation.MyCommand.Path
 $VenvPython = Join-Path $RepoRoot ".venv\Scripts\python.exe"
 $FrontendDir = Join-Path $RepoRoot "frontend"
-$NextBuildDir = Join-Path $FrontendDir ".next"
+$BuildIdFile = Join-Path $FrontendDir ".next\BUILD_ID"
 
 if (-not (Test-Path $VenvPython)) {
     throw "Environnement Python introuvable : $VenvPython"
@@ -11,8 +15,19 @@ if (-not (Test-Path $VenvPython)) {
 
 $env:PATH = "C:\Program Files\nodejs;" + $env:PATH
 
-if (-not (Test-Path $NextBuildDir)) {
-    Write-Host "[KoraIQ] Compilation Next.js introuvable — lancement de npm.cmd run build..." -ForegroundColor Cyan
+$NeedsBuild = $Rebuild.IsPresent -or (-not (Test-Path $BuildIdFile))
+if (-not $NeedsBuild) {
+    $BuildTime = (Get-Item $BuildIdFile).LastWriteTimeUtc
+    $LatestSource = Get-ChildItem -Path (Join-Path $FrontendDir "src"), (Join-Path $FrontendDir "package.json"), (Join-Path $FrontendDir "next.config.ts") -Recurse -File -ErrorAction SilentlyContinue |
+        Sort-Object LastWriteTimeUtc -Descending |
+        Select-Object -First 1
+    if ($LatestSource -and $LatestSource.LastWriteTimeUtc -gt $BuildTime) {
+        $NeedsBuild = $true
+    }
+}
+
+if ($NeedsBuild) {
+    Write-Host "[KoraIQ] Compilation Next.js nécessaire — lancement de npm.cmd run build..." -ForegroundColor Cyan
     Push-Location $FrontendDir
     try {
         npm.cmd run build

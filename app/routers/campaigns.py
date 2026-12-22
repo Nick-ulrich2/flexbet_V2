@@ -21,7 +21,9 @@ from fastapi import APIRouter, Cookie, Header, Query
 from fastapi.responses import FileResponse
 
 from app.ai.schemas import CampaignGenerateRequest, CampaignSmsUpdateRequest
+from app.core.state_backend import DistributedRateLimiter
 from app.routers.deps import AUTH_COOKIE_NAME, AppRuntime
+from app.services.collector_service import CollectorError
 from app.services.strategy_service import (
     generate_tenant_campaign,
     get_campaign_export_path,
@@ -33,6 +35,12 @@ from app.services.strategy_service import (
 def build_campaigns_router(app_runtime: AppRuntime) -> APIRouter:
     """Crée les endpoints des campagnes marketing générées avec Gemini."""
     router = APIRouter(tags=["AI Strategist"])
+    # Protège le quota Gemini : max 20 générations par heure et par utilisateur.
+    campaign_rate_limiter = DistributedRateLimiter(
+        max_failures=20,
+        window_seconds=3600,
+        redis_url=app_runtime.settings.redis_url,
+    )
 
     @router.post("/api/v1/workspace/{slug}/campaigns/generate")
     def workspace_campaign_generate(
@@ -42,7 +50,15 @@ def build_campaigns_router(app_runtime: AppRuntime) -> APIRouter:
         cookie_token: str | None = Cookie(default=None, alias=AUTH_COOKIE_NAME),
     ) -> dict[str, Any]:
         """Crée une campagne complète (plan d'action IA + SMS + PDF + Excel) en français ou anglais."""
-        platform_slug, _token_data, _connected_user = app_runtime.authorize_workspace(slug, authorization, cookie_token)
+        platform_slug, _token_data, connected_user = app_runtime.authorize_workspace(slug, authorization, cookie_token)
+        if app_runtime.strategy_generator_override is None:
+            limiter_key = f"cmp:{platform_slug}:{connected_user.id}"
+            if campaign_rate_limiter.is_blocked(limiter_key):
+                raise CollectorError(
+                    "Limite de 20 campagnes générées par heure atteinte. Réessayez plus tard.",
+                    status_code=429,
+                )
+            campaign_rate_limiter.record_failure(limiter_key)
         return generate_tenant_campaign(
             app_runtime.active_db_url,
             platform_slug,

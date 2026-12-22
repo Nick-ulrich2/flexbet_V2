@@ -27,6 +27,7 @@ from typing import Any
 import joblib
 import numpy as np
 import pandas as pd
+from sklearn.calibration import CalibratedClassifierCV
 from sklearn.model_selection import train_test_split
 
 from app.ml.explainability import assign_risk_level, build_player_score_rows
@@ -48,6 +49,25 @@ __all__ = [
     "prepare_usd_dataframe",
     "train_and_score_tenant_churn",
 ]
+
+
+def _prune_old_model_artifacts(models_dir: Path, tenant_slug: str, keep_last: int = 3) -> int:
+    """Ne conserve que les `keep_last` derniers fichiers `.joblib` d'une plateforme."""
+    if not models_dir.exists():
+        return 0
+    artifact_files = sorted(
+        models_dir.glob(f"{tenant_slug}_churn_*.joblib"),
+        key=lambda item: item.name,
+        reverse=True,
+    )
+    removed_count = 0
+    for old_file in artifact_files[keep_last:]:
+        try:
+            old_file.unlink()
+            removed_count += 1
+        except OSError:
+            pass
+    return removed_count
 
 
 def train_and_score_tenant_churn(
@@ -109,10 +129,23 @@ def train_and_score_tenant_churn(
         random_state=random_state,
     )
     all_models_for_production = build_candidate_models(random_state=random_state)
-    production_model_pipeline = all_models_for_production[champion_model_name]
+    base_production_pipeline = all_models_for_production[champion_model_name]
+
+    # Calibration sigmoïde (Platt scaling) pour que « 70 % » reflète une vraie probabilité
+    # malgré `class_weight="balanced"` utilisé pendant l'entraînement.
+    min_class_total = int(min((all_unique_labels == 0).sum(), (all_unique_labels == 1).sum()))
+    probability_calibrated = min_class_total >= 6
+    if probability_calibrated:
+        production_model_pipeline = CalibratedClassifierCV(
+            estimator=base_production_pipeline,
+            method="sigmoid",
+            cv=3,
+        )
+    else:
+        production_model_pipeline = base_production_pipeline
     production_model_pipeline.fit(all_unique_features, all_unique_labels)
 
-    # On sauvegarde le modèle sur le disque pour pouvoir le réutiliser plus tard.
+    # On sauvegarde le modèle sur le disque et on nettoie les vieilles versions.
     models_dir.mkdir(parents=True, exist_ok=True)
     version_tag = datetime.now(timezone.utc).strftime("v2.%Y%m%d.%H%M%S")
     artifact_path = models_dir / f"{tenant_slug}_churn_{version_tag}.joblib"
@@ -121,6 +154,7 @@ def train_and_score_tenant_churn(
         "churn": production_model_pipeline,
     }
     joblib.dump(saved_bundle, artifact_path)
+    _prune_old_model_artifacts(models_dir, tenant_slug, keep_last=3)
 
     # Étape 5 : On donne une note de risque (0 à 100 %) et 3 raisons à chaque joueur.
     churn_probabilities = production_model_pipeline.predict_proba(cleaned_players_table[CHURN_FEATURES])[:, 1]
@@ -162,6 +196,7 @@ def train_and_score_tenant_churn(
             "silhouette_score": round(silhouette_quality_score, 4),
         },
         "champion_model": champion_model_name,
+        "probability_calibrated": probability_calibrated,
         "champion_metrics": models_benchmark[champion_model_name],
         "benchmark": models_benchmark,
         "top_drivers_auc_drop": feature_importance_map,

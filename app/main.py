@@ -17,6 +17,8 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import time
+import uuid
 from contextlib import asynccontextmanager, suppress
 from pathlib import Path
 
@@ -127,10 +129,14 @@ def create_app(
     # Compresse les grosses réponses JSON (ex : 700 matchs) pour accélérer l'affichage.
     fastapi_instance.add_middleware(GZipMiddleware, minimum_size=1024)
 
-    # En-têtes HTTP de sécurité standards (anti-clickjacking, anti-MIME-sniffing, vie privée).
+    # En-têtes HTTP de sécurité + identifiant unique `X-Request-ID` et chronométrage des requêtes.
     @fastapi_instance.middleware("http")
     async def _security_headers_middleware(http_request: Request, call_next):
+        request_id = http_request.headers.get("x-request-id") or uuid.uuid4().hex[:12]
+        start_time = time.perf_counter()
         response = await call_next(http_request)
+        duration_ms = round((time.perf_counter() - start_time) * 1000.0, 1)
+        response.headers.setdefault("X-Request-ID", request_id)
         response.headers.setdefault("X-Content-Type-Options", "nosniff")
         response.headers.setdefault("X-Frame-Options", "DENY")
         response.headers.setdefault("Referrer-Policy", "strict-origin-when-cross-origin")
@@ -140,6 +146,14 @@ def create_app(
                 "Strict-Transport-Security",
                 "max-age=31536000; includeSubDomains",
             )
+        logger.info(
+            "%s %s -> %s (%.1fms) [req=%s]",
+            http_request.method,
+            http_request.url.path,
+            response.status_code,
+            duration_ms,
+            request_id,
+        )
         return response
 
     # Transforme nos erreurs métier (connexion refusée, API sportive KO) en réponses JSON propres.
