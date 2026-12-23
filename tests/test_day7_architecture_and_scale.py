@@ -457,6 +457,7 @@ class TestDay7ArchitectureAndScale(unittest.TestCase):
                     "kickoff_at_utc": "2026-12-28T18:00:00Z",
                 },
                 kpi_meta={"language": "fr", "risk_scope": "Critique"},
+                enable_ai_backdrop=False,
             )
             p_casino = export_campaign_poster(
                 brief=brief_casino,
@@ -472,6 +473,7 @@ class TestDay7ArchitectureAndScale(unittest.TestCase):
                 },
                 kpi_meta={"language": "en", "risk_scope": "Modéré"},
                 promo_note="Up to $10 instant cashback on Crash & Aviator!",
+                enable_ai_backdrop=False,
             )
             bytes_foot = p_foot.read_bytes()
             bytes_casino = p_casino.read_bytes()
@@ -741,6 +743,128 @@ class TestDay7ArchitectureAndScale(unittest.TestCase):
                 )
             self.assertIsNotNone(second_img)
             self.assertEqual(len(list(cache_dir.glob("v3_american_football_*.jpg"))), 2)
+
+    def test_thesportsdb_team_badges_cache_and_poster_rendering(self) -> None:
+        import io
+        from unittest.mock import MagicMock, patch
+
+        from PIL import Image, ImageDraw
+
+        from app.ai.poster_exporter import export_campaign_poster
+        from app.ai.schemas import CampaignKPIs, MarketingBriefV2, MatchRecommendation, SmsCampaignDraft
+        from app.ai.team_badges import fetch_team_badge
+        from app.core.config import Settings
+
+        def _make_shield_bytes(color: tuple[int, int, int, int]) -> bytes:
+            im = Image.new("RGBA", (128, 128), (0, 0, 0, 0))
+            d = ImageDraw.Draw(im)
+            d.polygon([(20, 16), (108, 16), (104, 72), (64, 114), (24, 72)], fill=color, outline=(255, 255, 255, 255), width=5)
+            out = io.BytesIO()
+            im.save(out, format="PNG")
+            return out.getvalue()
+
+        arsenal_png = _make_shield_bytes((220, 38, 38, 255))
+        liverpool_png = _make_shield_bytes((14, 116, 144, 255))
+
+        with tempfile.TemporaryDirectory() as tmpdir:
+            root = Path(tmpdir)
+            badge_dir = root / "badges"
+            cfg = Settings(unsplash_access_key="", thesportsdb_api_key="123")
+
+            # Les sports individuels de combat ne doivent jamais interroger TheSportsDB.
+            with patch("app.ai.team_badges.httpx.Client") as mock_cls:
+                self.assertIsNone(fetch_team_badge("Alistair Overeem", theme_name="combat", settings=cfg, cache_dir=badge_dir))
+                mock_cls.assert_not_called()
+
+            # 1er appel : télécharge et met en cache les 2 blasons.
+            def _mock_search(team_name: str, badge_url: str) -> MagicMock:
+                r = MagicMock(status_code=200)
+                r.json.return_value = {
+                    "teams": [{"strTeam": team_name, "strSport": "Soccer", "strBadge": badge_url}]
+                }
+                return r
+
+            mock_client = MagicMock()
+            mock_client.get.side_effect = [
+                _mock_search("Arsenal", "https://r2.thesportsdb.com/arsenal.png"),
+                MagicMock(status_code=200, content=arsenal_png),
+                _mock_search("Liverpool", "https://r2.thesportsdb.com/liverpool.png"),
+                MagicMock(status_code=200, content=liverpool_png),
+            ]
+            mock_cm = MagicMock()
+            mock_cm.__enter__.return_value = mock_client
+
+            with patch("app.ai.team_badges.httpx.Client", return_value=mock_cm):
+                b1 = fetch_team_badge("Arsenal", theme_name="football", settings=cfg, cache_dir=badge_dir)
+                b2 = fetch_team_badge("Liverpool", theme_name="football", settings=cfg, cache_dir=badge_dir)
+            self.assertIsNotNone(b1)
+            self.assertIsNotNone(b2)
+            self.assertTrue((badge_dir / "arsenal.png").exists())
+            self.assertTrue((badge_dir / "liverpool.png").exists())
+
+            # 2e appel : réutilise le cache local sans appel réseau.
+            with patch("app.ai.team_badges.httpx.Client") as mock_cls_cached:
+                b1_cached = fetch_team_badge("Arsenal", theme_name="football", settings=cfg, cache_dir=badge_dir)
+                self.assertIsNotNone(b1_cached)
+                mock_cls_cached.assert_not_called()
+
+            brief = MarketingBriefV2(
+                brief_title="Plan EPL",
+                brand_name="Plateforme Bet 1",
+                target_segment="Parieurs",
+                eligible_critical_players=50,
+                responsible_gambling_excluded_count=5,
+                recommended_lever="Freebet",
+                campaign_objective="Interne.",
+                mechanics=["M"],
+                local_payment_integration=["EcoCash"],
+                operational_instructions=["E"],
+                compliance_guardrails=["RG"],
+                featured_matches=[
+                    MatchRecommendation(
+                        match_label="Arsenal vs Liverpool",
+                        competition="Premier League",
+                        kickoff_time_utc="2026-12-26T20:00:00Z",
+                        suggested_odds_angle="1 / X / 2",
+                        campaign_hook="Choc",
+                    )
+                ],
+                sms_draft=SmsCampaignDraft(sms_text="Arsenal vs Liverpool", target_url="https://bet1.com", featured_match="Arsenal vs Liverpool"),
+                kpis=CampaignKPIs(primary_metric="Réactivation", target_horizon_days=14, success_criteria=["+10%"]),
+            )
+            match = {
+                "competition": "Premier League",
+                "home_team": "Arsenal",
+                "away_team": "Liverpool",
+                "match_status": "upcoming",
+                "odds": {"1": 2.15, "X": 3.30, "2": 3.10},
+                "kickoff_at_utc": "2026-12-26T20:00:00Z",
+            }
+            for lay in ("matchday_stadium", "diagonal_split", "diagonal_split_reverse", "center_hero", "live_electric"):
+                with_badges = export_campaign_poster(
+                    brief=brief,
+                    output_path=root / f"{lay}_badges.png",
+                    brand_meta={"name": "Plateforme Bet 1", "primary_color": "#B10036", "payment_methods": ["EcoCash"]},
+                    featured_match_raw=match,
+                    kpi_meta={"language": "fr"},
+                    enable_ai_backdrop=True,
+                    settings=cfg,
+                    unsplash_cache_dir=root / "empty_unsplash",
+                    badge_cache_dir=badge_dir,
+                    layout_override=lay,
+                )
+                without_badges = export_campaign_poster(
+                    brief=brief,
+                    output_path=root / f"{lay}_nobadges.png",
+                    brand_meta={"name": "Plateforme Bet 1", "primary_color": "#B10036", "payment_methods": ["EcoCash"]},
+                    featured_match_raw=match,
+                    kpi_meta={"language": "fr"},
+                    enable_ai_backdrop=False,
+                    settings=cfg,
+                    layout_override=lay,
+                )
+                self.assertTrue(with_badges.read_bytes().startswith(b"\x89PNG"))
+                self.assertNotEqual(with_badges.read_bytes(), without_badges.read_bytes())
 
 
 if __name__ == "__main__":

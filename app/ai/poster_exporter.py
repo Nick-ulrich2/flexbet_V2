@@ -33,6 +33,7 @@ import httpx
 from PIL import Image, ImageDraw, ImageEnhance, ImageFilter, ImageFont, ImageOps
 
 from app.ai.schemas import MarketingBriefV2
+from app.ai.team_badges import fetch_team_badge
 from app.core.config import PROJECT_ROOT, Settings, get_settings
 
 logger = logging.getLogger(__name__)
@@ -1096,6 +1097,36 @@ def _draw_footer_strip(
     return _draw_minus_18_badge(canvas, center_x=POSTER_WIDTH - 66, center_y=645, radius=18)
 
 
+def _paste_team_badge(
+    canvas: Image.Image,
+    badge: Image.Image | None,
+    center_x: int,
+    center_y: int,
+    max_size: int = 58,
+) -> Image.Image:
+    """Incruste proprement un blason d'équipe PNG transparent avec ombre douce."""
+    if badge is None:
+        return canvas
+    try:
+        scaled = badge.convert("RGBA").copy()
+        scaled.thumbnail((max_size, max_size), Image.Resampling.LANCZOS)
+        paste_x = center_x - scaled.width // 2
+        paste_y = center_y - scaled.height // 2
+
+        alpha_mask = scaled.split()[-1]
+        shadow = Image.new("RGBA", scaled.size, (0, 0, 0, 0))
+        shadow.putalpha(alpha_mask)
+        shadow_layer = Image.new("RGBA", canvas.size, (0, 0, 0, 0))
+        shadow_layer.paste((0, 0, 0, 155), (paste_x + 2, paste_y + 3), shadow)
+        shadow_layer = shadow_layer.filter(ImageFilter.GaussianBlur(radius=3.0))
+        out = Image.alpha_composite(canvas, shadow_layer)
+        out.alpha_composite(scaled, (paste_x, paste_y))
+        return out
+    except Exception as exc:
+        logger.debug("Blason équipe ignoré sur l'affiche : %s", exc)
+        return canvas
+
+
 def _render_matchday_stadium(
     base_bg: Image.Image,
     brand_meta: dict[str, Any],
@@ -1114,6 +1145,8 @@ def _render_matchday_stadium(
     payments: list[str],
     platform_label: str,
     is_en: bool,
+    badge_a: Image.Image | None = None,
+    badge_b: Image.Image | None = None,
 ) -> Image.Image:
     """Layout 1 : Photo lumineuse plein cadre + typo géante Matchday + ruban incliné vif."""
     canvas = base_bg.convert("RGBA")
@@ -1152,12 +1185,16 @@ def _render_matchday_stadium(
     )
     ImageDraw.Draw(canvas).text((63, 125), comp_txt, font=comp_font, fill=(255, 255, 255, 255), anchor="lm")
 
-    # Titre géant façon flyer Matchday : ÉQUIPE A / VS / ÉQUIPE B.
+    # Titre géant façon flyer Matchday : [Blason] ÉQUIPE A / VS / [Blason] ÉQUIPE B.
     measure = ImageDraw.Draw(canvas)
     y_cursor = 160
-    font_a = _fit_display_font(measure, team_a.upper(), max_width=720, start_size=68, min_size=36)
-    canvas = _draw_shadow_text(canvas, (48, y_cursor), team_a.upper(), font_a)
+    text_a_x = 118 if badge_a is not None else 48
+    max_a_w = 650 if badge_a is not None else 720
+    font_a = _fit_display_font(measure, team_a.upper(), max_width=max_a_w, start_size=68, min_size=36)
     bb_a = measure.textbbox((0, 0), team_a.upper(), font=font_a)
+    if badge_a is not None:
+        canvas = _paste_team_badge(canvas, badge_a, center_x=78, center_y=y_cursor + bb_a[3] // 2 + 2, max_size=58)
+    canvas = _draw_shadow_text(canvas, (text_a_x, y_cursor), team_a.upper(), font_a)
     y_cursor += bb_a[3] + 18
 
     if team_b:
@@ -1168,8 +1205,13 @@ def _render_matchday_stadium(
         )
         ImageDraw.Draw(canvas).text((75, y_cursor + 17), "VS", font=vs_font, fill=(*accent_rgb, 255), anchor="mm")
         y_cursor += 46
-        font_b = _fit_display_font(measure, team_b.upper(), max_width=720, start_size=68, min_size=36)
-        canvas = _draw_shadow_text(canvas, (48, y_cursor), team_b.upper(), font_b)
+        text_b_x = 118 if badge_b is not None else 48
+        max_b_w = 650 if badge_b is not None else 720
+        font_b = _fit_display_font(measure, team_b.upper(), max_width=max_b_w, start_size=68, min_size=36)
+        bb_b = measure.textbbox((0, 0), team_b.upper(), font=font_b)
+        if badge_b is not None:
+            canvas = _paste_team_badge(canvas, badge_b, center_x=78, center_y=y_cursor + bb_b[3] // 2 + 2, max_size=58)
+        canvas = _draw_shadow_text(canvas, (text_b_x, y_cursor), team_b.upper(), font_b)
 
     # Cotes contrastées à droite.
     canvas = _draw_odds_row(canvas, odds_map, anchor_x=POSTER_WIDTH - 48, y=218, accent_rgb=accent_rgb, is_en=is_en, align_right=True)
@@ -1230,6 +1272,8 @@ def _render_diagonal_split(
     payments: list[str],
     platform_label: str,
     is_en: bool,
+    badge_a: Image.Image | None = None,
+    badge_b: Image.Image | None = None,
 ) -> Image.Image:
     """Layout 2 : Coupe diagonale dynamique (photo sportive lumineuse à gauche + pan couleur vive à droite)."""
     canvas = base_bg.convert("RGBA")
@@ -1286,21 +1330,29 @@ def _render_diagonal_split(
     )
     ImageDraw.Draw(canvas).text((rx + 14, 102), comp_txt, font=comp_font, fill=(*accent_rgb, 255), anchor="lm")
 
-    # Matchup XXL empilé sur le pan droit.
+    # Matchup XXL empilé sur le pan droit (avec blasons optionnels alignés à gauche).
     measure = ImageDraw.Draw(canvas)
     y_cur = 136
-    font_a = _fit_display_font(measure, team_a.upper(), max_width=510, start_size=56, min_size=32)
-    canvas = _draw_shadow_text(canvas, (rx, y_cur), team_a.upper(), font_a, shadow_offset=(2, 3))
+    tx_a = rx + 62 if badge_a is not None else rx
+    mw_a = 445 if badge_a is not None else 510
+    font_a = _fit_display_font(measure, team_a.upper(), max_width=mw_a, start_size=56, min_size=32)
     bb_a = measure.textbbox((0, 0), team_a.upper(), font=font_a)
-    y_cur += (bb_a[3] - bb_a[1]) + 8
+    if badge_a is not None:
+        canvas = _paste_team_badge(canvas, badge_a, center_x=rx + 25, center_y=y_cur + bb_a[3] // 2 + 2, max_size=50)
+    canvas = _draw_shadow_text(canvas, (tx_a, y_cur), team_a.upper(), font_a, shadow_offset=(2, 3))
+    y_cur += (bb_a[3] - bb_a[1]) + 10
 
     if team_b:
         draw = ImageDraw.Draw(canvas)
         draw.text((rx, y_cur), "VS", font=_load_font(22, style="display"), fill=(255, 232, 235, 240))
         y_cur += 28
-        font_b = _fit_display_font(measure, team_b.upper(), max_width=510, start_size=56, min_size=32)
-        canvas = _draw_shadow_text(canvas, (rx, y_cur), team_b.upper(), font_b, shadow_offset=(2, 3))
+        tx_b = rx + 62 if badge_b is not None else rx
+        mw_b = 445 if badge_b is not None else 510
+        font_b = _fit_display_font(measure, team_b.upper(), max_width=mw_b, start_size=56, min_size=32)
         bb_b = measure.textbbox((0, 0), team_b.upper(), font=font_b)
+        if badge_b is not None:
+            canvas = _paste_team_badge(canvas, badge_b, center_x=rx + 25, center_y=y_cur + bb_b[3] // 2 + 2, max_size=50)
+        canvas = _draw_shadow_text(canvas, (tx_b, y_cur), team_b.upper(), font_b, shadow_offset=(2, 3))
         y_cur += (bb_b[3] - bb_b[1]) + 28
     else:
         y_cur += 26
@@ -1355,6 +1407,8 @@ def _render_live_electric(
     payments: list[str],
     platform_label: str,
     is_en: bool,
+    badge_a: Image.Image | None = None,
+    badge_b: Image.Image | None = None,
 ) -> Image.Image:
     """Layout 3 : Ambiance électrique (Live / Casino / VIP) avec bandeau bicolore incliné."""
     canvas = base_bg.convert("RGBA")
@@ -1379,20 +1433,35 @@ def _render_live_electric(
     comp_font = _load_font(16, style="bold")
     canvas = _draw_shadow_text(canvas, (48, 124), comp_txt, comp_font, fill=(255, 255, 255, 245), shadow_offset=(1, 2))
 
-    # Titre du match ultra impactant avec "VS" dynamique.
+    # Titre du match ultra impactant avec blasons optionnels au-dessus/à côté.
+    has_live_badges = badge_a is not None or badge_b is not None
+    if has_live_badges:
+        bx = 78
+        if badge_a is not None:
+            canvas = _paste_team_badge(canvas, badge_a, center_x=bx, center_y=184, max_size=54)
+            bx += 64
+        if badge_a is not None and badge_b is not None:
+            ImageDraw.Draw(canvas).text((bx - 6, 184), "VS", font=_load_font(18, style="display"), fill=(255, 255, 255, 235), anchor="mm")
+            bx += 42
+        if badge_b is not None:
+            canvas = _paste_team_badge(canvas, badge_b, center_x=bx, center_y=184, max_size=54)
+        title_base_y = 228
+    else:
+        title_base_y = 166
+
     measure = ImageDraw.Draw(canvas)
     full_match = f"{team_a} vs {team_b}".upper() if team_b else team_a.upper()
     if len(full_match) <= 24:
-        m_font = _fit_display_font(measure, full_match, max_width=760, start_size=76, min_size=44)
-        canvas = _draw_shadow_text(canvas, (48, 166), full_match, m_font)
+        m_font = _fit_display_font(measure, full_match, max_width=760, start_size=72 if has_live_badges else 76, min_size=42)
+        canvas = _draw_shadow_text(canvas, (48, title_base_y), full_match, m_font)
     else:
-        y_c = 156
-        fa = _fit_display_font(measure, team_a.upper(), max_width=710, start_size=64, min_size=36)
+        y_c = title_base_y - 6
+        fa = _fit_display_font(measure, team_a.upper(), max_width=710, start_size=58 if has_live_badges else 64, min_size=34)
         canvas = _draw_shadow_text(canvas, (48, y_c), team_a.upper(), fa)
         bb = measure.textbbox((0, 0), team_a.upper(), font=fa)
         y_c += (bb[3] - bb[1]) + 10
         if team_b:
-            fb = _fit_display_font(measure, team_b.upper(), max_width=710, start_size=64, min_size=36)
+            fb = _fit_display_font(measure, team_b.upper(), max_width=710, start_size=58 if has_live_badges else 64, min_size=34)
             canvas = _draw_shadow_text(canvas, (48, y_c), f"VS {team_b.upper()}", fb)
 
     # Cotes contrastées à droite.
@@ -1446,6 +1515,8 @@ def _render_diagonal_split_reverse(
     payments: list[str],
     platform_label: str,
     is_en: bool,
+    badge_a: Image.Image | None = None,
+    badge_b: Image.Image | None = None,
 ) -> Image.Image:
     """Layout 4 : Coupe diagonale inversée (pan couleur vive à gauche + photo sportive lumineuse à droite)."""
     canvas = base_bg.convert("RGBA")
@@ -1500,16 +1571,24 @@ def _render_diagonal_split_reverse(
 
     measure = ImageDraw.Draw(canvas)
     y_cur = 148
-    font_a = _fit_display_font(measure, team_a.upper(), max_width=510, start_size=56, min_size=32)
-    canvas = _draw_shadow_text(canvas, (lx, y_cur), team_a.upper(), font_a, shadow_offset=(2, 3))
+    tx_a = lx + 62 if badge_a is not None else lx
+    mw_a = 445 if badge_a is not None else 510
+    font_a = _fit_display_font(measure, team_a.upper(), max_width=mw_a, start_size=56, min_size=32)
     bb_a = measure.textbbox((0, 0), team_a.upper(), font=font_a)
+    if badge_a is not None:
+        canvas = _paste_team_badge(canvas, badge_a, center_x=lx + 25, center_y=y_cur + bb_a[3] // 2 + 2, max_size=50)
+    canvas = _draw_shadow_text(canvas, (tx_a, y_cur), team_a.upper(), font_a, shadow_offset=(2, 3))
     y_cur += bb_a[3] + 10
     if team_b:
         ImageDraw.Draw(canvas).text((lx, y_cur), "VS", font=_load_font(22, style="display"), fill=(255, 232, 235, 245))
         y_cur += 28
-        font_b = _fit_display_font(measure, team_b.upper(), max_width=510, start_size=56, min_size=32)
-        canvas = _draw_shadow_text(canvas, (lx, y_cur), team_b.upper(), font_b, shadow_offset=(2, 3))
+        tx_b = lx + 62 if badge_b is not None else lx
+        mw_b = 445 if badge_b is not None else 510
+        font_b = _fit_display_font(measure, team_b.upper(), max_width=mw_b, start_size=56, min_size=32)
         bb_b = measure.textbbox((0, 0), team_b.upper(), font=font_b)
+        if badge_b is not None:
+            canvas = _paste_team_badge(canvas, badge_b, center_x=lx + 25, center_y=y_cur + bb_b[3] // 2 + 2, max_size=50)
+        canvas = _draw_shadow_text(canvas, (tx_b, y_cur), team_b.upper(), font_b, shadow_offset=(2, 3))
         y_cur += bb_b[3] + 24
 
     odds_y = max(y_cur + 18, 308)
@@ -1549,16 +1628,25 @@ def _render_center_hero(
     payments: list[str],
     platform_label: str,
     is_en: bool,
+    badge_a: Image.Image | None = None,
+    badge_b: Image.Image | None = None,
 ) -> Image.Image:
     """Layout 5 : Affiche centrée style finale TV (photo plein cadre, grand VS central, cotes & CTA centrés)."""
     canvas = base_bg.convert("RGBA")
 
-    # Vignette radiale douce qui met le centre lumineux en valeur tout en garantissant la lisibilité.
+    # Vignette douce continue (zéro ligne horizontale visible).
     vert = Image.new("RGBA", (1, POSTER_HEIGHT))
     vp = vert.load()
     for y in range(POSTER_HEIGHT):
         r = y / float(POSTER_HEIGHT - 1)
-        alpha = int(125 * (1.0 - r / 0.25)) if r < 0.25 else (int(65 + ((r - 0.55) / 0.45) * 145) if r > 0.55 else 65)
+        if r < 0.28:
+            t = r / 0.28
+            alpha = int(125 * (1.0 - t) + 60 * t)
+        elif r > 0.55:
+            t = (r - 0.55) / 0.45
+            alpha = int(60 + t * 145)
+        else:
+            alpha = 60
         vp[0, y] = (10, 14, 24, alpha)
     canvas = Image.alpha_composite(canvas, vert.resize((POSTER_WIDTH, POSTER_HEIGHT), Image.Resampling.BILINEAR))
 
@@ -1580,32 +1668,57 @@ def _render_center_hero(
     )
     ImageDraw.Draw(canvas).text((POSTER_WIDTH // 2, 114), comp_txt, font=comp_font, fill=(255, 255, 255, 255), anchor="mm")
 
+    # Duel de blasons centré [Badge A]  VS  [Badge B] au-dessus du titre si disponibles.
+    has_hero_badges = badge_a is not None or badge_b is not None
+    if has_hero_badges:
+        mid_x = POSTER_WIDTH // 2
+        badge_y = 186
+        if badge_a is not None and badge_b is not None:
+            canvas = _paste_team_badge(canvas, badge_a, center_x=mid_x - 86, center_y=badge_y, max_size=74)
+            canvas = _composite_shapes(
+                canvas,
+                lambda d: d.ellipse([mid_x - 24, badge_y - 24, mid_x + 24, badge_y + 24], fill=(255, 255, 255, 248)),
+            )
+            ImageDraw.Draw(canvas).text((mid_x, badge_y), "VS", font=_load_font(20, style="display"), fill=(*accent_rgb, 255), anchor="mm")
+            canvas = _paste_team_badge(canvas, badge_b, center_x=mid_x + 86, center_y=badge_y, max_size=74)
+        else:
+            only = badge_a if badge_a is not None else badge_b
+            canvas = _paste_team_badge(canvas, only, center_x=mid_x, center_y=badge_y, max_size=74)
+
     # Matchup centré géant : TEAM A   [VS]   TEAM B.
     measure = ImageDraw.Draw(canvas)
+    title_center_y = 264 if has_hero_badges else 198
+    odds_top_y = 352 if has_hero_badges else 346
     if team_b:
         full_vs = f"{team_a.upper()}   VS   {team_b.upper()}"
         if len(full_vs) <= 28:
-            mf = _fit_display_font(measure, full_vs, max_width=1080, start_size=72, min_size=40)
-            canvas = _draw_shadow_text(canvas, (POSTER_WIDTH // 2, 198), full_vs, mf, anchor="mm")
+            mf = _fit_display_font(measure, full_vs, max_width=1080, start_size=62 if has_hero_badges else 72, min_size=38)
+            canvas = _draw_shadow_text(canvas, (POSTER_WIDTH // 2, title_center_y), full_vs, mf, anchor="mm")
         else:
-            fa = _fit_display_font(measure, team_a.upper(), max_width=1040, start_size=56, min_size=34)
-            fb = _fit_display_font(measure, team_b.upper(), max_width=1040, start_size=56, min_size=34)
-            canvas = _draw_shadow_text(canvas, (POSTER_WIDTH // 2, 176), team_a.upper(), fa, anchor="mm")
-            canvas = _composite_shapes(
-                canvas,
-                lambda d: d.ellipse([POSTER_WIDTH // 2 - 26, 206, POSTER_WIDTH // 2 + 26, 258], fill=(255, 255, 255, 248)),
-            )
-            ImageDraw.Draw(canvas).text((POSTER_WIDTH // 2, 232), "VS", font=_load_font(22, style="display"), fill=(*accent_rgb, 255), anchor="mm")
-            canvas = _draw_shadow_text(canvas, (POSTER_WIDTH // 2, 286), team_b.upper(), fb, anchor="mm")
+            top_line_y = 248 if has_hero_badges else 176
+            vs_mid_y = 286 if has_hero_badges else 232
+            bot_line_y = 318 if has_hero_badges else 286
+            fa = _fit_display_font(measure, team_a.upper(), max_width=1040, start_size=44 if has_hero_badges else 56, min_size=30)
+            fb = _fit_display_font(measure, team_b.upper(), max_width=1040, start_size=44 if has_hero_badges else 56, min_size=30)
+            canvas = _draw_shadow_text(canvas, (POSTER_WIDTH // 2, top_line_y), team_a.upper(), fa, anchor="mm")
+            if not has_hero_badges:
+                canvas = _composite_shapes(
+                    canvas,
+                    lambda d: d.ellipse([POSTER_WIDTH // 2 - 26, vs_mid_y - 26, POSTER_WIDTH // 2 + 26, vs_mid_y + 26], fill=(255, 255, 255, 248)),
+                )
+                ImageDraw.Draw(canvas).text((POSTER_WIDTH // 2, vs_mid_y), "VS", font=_load_font(22, style="display"), fill=(*accent_rgb, 255), anchor="mm")
+            canvas = _draw_shadow_text(canvas, (POSTER_WIDTH // 2, bot_line_y), team_b.upper(), fb, anchor="mm")
+            if has_hero_badges:
+                odds_top_y = 368
     else:
-        mf = _fit_display_font(measure, team_a.upper(), max_width=1040, start_size=68, min_size=36)
-        canvas = _draw_shadow_text(canvas, (POSTER_WIDTH // 2, 210), team_a.upper(), mf, anchor="mm")
+        mf = _fit_display_font(measure, team_a.upper(), max_width=1040, start_size=60 if has_hero_badges else 68, min_size=34)
+        canvas = _draw_shadow_text(canvas, (POSTER_WIDTH // 2, title_center_y), team_a.upper(), mf, anchor="mm")
 
     # Rangée de cotes centrée.
     has_draw_odd = isinstance(odds_map.get("X"), (int, float))
     odds_total_w = (96 * 3 + 12 * 2) if has_draw_odd else (114 * 2 + 12)
     odds_x = (POSTER_WIDTH - odds_total_w) // 2
-    canvas = _draw_odds_row(canvas, odds_map, anchor_x=odds_x, y=346, accent_rgb=accent_rgb, is_en=is_en, align_right=False)
+    canvas = _draw_odds_row(canvas, odds_map, anchor_x=odds_x, y=odds_top_y, accent_rgb=accent_rgb, is_en=is_en, align_right=False)
 
     # Accroche B2C centrée + bouton CTA centré.
     h_font = _load_font(34, style="display")
@@ -1637,6 +1750,7 @@ def export_campaign_poster(
     settings: Settings | None = None,
     unsplash_cache_dir: Path | None = None,
     layout_override: PosterLayout | None = None,
+    badge_cache_dir: Path | None = None,
 ) -> Path:
     """Crée un flyer publicitaire B2C lumineux (PNG 1200x675) inspiré des campagnes sportives."""
     output_path.parent.mkdir(parents=True, exist_ok=True)
@@ -1670,8 +1784,10 @@ def export_campaign_poster(
     )
     layout = _choose_layout(fixture_title, theme_name, is_live, layout_override=layout_override)
 
-    # Photo Unsplash lumineuse (cache v2_) ou dégradé vif de secours.
+    # Photo Unsplash lumineuse (cache v3_) + blasons d'équipes (TheSportsDB avec cache disque).
     photo_bg = None
+    badge_a = None
+    badge_b = None
     if enable_ai_backdrop:
         cfg = settings or get_settings()
         photo_bg = _fetch_unsplash_backdrop(
@@ -1681,6 +1797,10 @@ def export_campaign_poster(
             settings=cfg,
             cache_dir=unsplash_cache_dir,
         )
+        if team_a:
+            badge_a = fetch_team_badge(team_a, theme_name=theme_name, settings=cfg, cache_dir=badge_cache_dir)
+        if team_b:
+            badge_b = fetch_team_badge(team_b, theme_name=theme_name, settings=cfg, cache_dir=badge_cache_dir)
     base_bg = photo_bg if photo_bg is not None else _draw_vibrant_studio_backdrop(bg_start, bg_end, accent_rgb)
 
     b2c_headline, b2c_subline, b2c_cta = _resolve_b2c_poster_copy(
@@ -1723,6 +1843,8 @@ def export_campaign_poster(
         payments=payments,
         platform_label=platform_label,
         is_en=is_en,
+        badge_a=badge_a,
+        badge_b=badge_b,
     )
 
     final_canvas.convert("RGB").save(output_path, "PNG", optimize=True)

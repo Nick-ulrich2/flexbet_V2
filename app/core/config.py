@@ -58,6 +58,9 @@ class Settings(BaseModel):
     # Clé API Unsplash pour récupérer des photos d'ambiance sportives libres de droits sur les affiches.
     unsplash_access_key: str = os.getenv("UNSPLASH_ACCESS_KEY", "").strip()
 
+    # Clé API TheSportsDB pour récupérer les blasons PNG transparents des équipes (123 = clé publique gratuite V1).
+    thesportsdb_api_key: str = os.getenv("THESPORTSDB_API_KEY", "123").strip()
+
     # Paramètres Google Gemini pour l'IA Stratège (/campaigns).
     gemini_api_key: str = os.getenv("GEMINI_API_KEY", "").strip()
     gemini_dev_model: str = os.getenv("GEMINI_DEV_MODEL", "gemini-2.5-flash").strip()
