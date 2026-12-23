@@ -107,6 +107,7 @@ class TestDay7ArchitectureAndScale(unittest.TestCase):
                 "/api/v1/workspace/{slug}/campaigns/{campaign_id}/sms",
                 "/api/v1/workspace/{slug}/campaigns/{campaign_id}/pdf",
                 "/api/v1/workspace/{slug}/campaigns/{campaign_id}/excel",
+                "/api/v1/workspace/{slug}/campaigns/{campaign_id}/poster",
                 "/api/v1/workspace/{slug}/email-schedules",
                 "/api/v1/workspace/{slug}/email-schedules/{schedule_id}",
                 "/api/v1/workspace/{slug}/email-schedules/send-now",
@@ -344,6 +345,8 @@ class TestDay7ArchitectureAndScale(unittest.TestCase):
             init_database(db_url)
             seed_default_users(db_url)
 
+            from app.core.config import Settings
+
             asgi_app = create_app(
                 database_url=db_url,
                 scraper_override=_MiniScraper("plateforme-bet-1"),
@@ -351,6 +354,7 @@ class TestDay7ArchitectureAndScale(unittest.TestCase):
                 models_dir_override=root / "models",
                 exports_dir_override=root / "exports",
                 enable_scheduler=False,
+                settings_override=Settings(unsplash_access_key=""),
             )
 
             with TestClient(asgi_app) as client:
@@ -378,8 +382,528 @@ class TestDay7ArchitectureAndScale(unittest.TestCase):
                 body = gen.json()
                 self.assertEqual(body["model_used"], "deterministic-fallback-v2")
                 self.assertEqual(body["brief"]["brand_name"], "Plateforme Bet 1")
+                poster_copy = body["brief"]["poster_copy"]
+                self.assertIsNotNone(poster_copy)
+                combined_copy = f"{poster_copy['headline']} {poster_copy['subline']} {poster_copy['cta_label']}".lower()
+                for forbidden in ("dormant", "à risque", "churn"):
+                    self.assertNotIn(forbidden, combined_copy)
                 self.assertTrue(Path(body["pdf_path"]).exists())
                 self.assertTrue(Path(body["excel_path"]).exists())
+                self.assertTrue(Path(body["poster_path"]).exists())
+
+    def test_campaign_poster_adapts_visually_to_campaign_context(self) -> None:
+        from app.ai.poster_exporter import export_campaign_poster
+        from app.ai.schemas import CampaignKPIs, MarketingBriefV2, MatchRecommendation, SmsCampaignDraft
+
+        with tempfile.TemporaryDirectory() as tmpdir:
+            root = Path(tmpdir)
+            brand = {
+                "name": "Plateforme Bet 1",
+                "domain": "play.kora.ai",
+                "primary_color": "#B10036",
+                "payment_methods": ["EcoCash", "OneMoney", "InnBucks"],
+                "logo_path": "assets/brands/kora_pdf.png",
+            }
+            brief_foot = MarketingBriefV2(
+                brief_title="Plan Live EPL",
+                brand_name="Plateforme Bet 1",
+                target_segment="Parieurs Sportifs Fidèles · Critique",
+                eligible_critical_players=42,
+                responsible_gambling_excluded_count=7,
+                recommended_lever="Pari Flash Live (+10 % gains)",
+                campaign_objective="Réactiver autour d'Arsenal vs Liverpool.",
+                mechanics=["Cibler hors RG"],
+                local_payment_integration=["EcoCash"],
+                operational_instructions=["Envoyer le SMS"],
+                compliance_guardrails=["Hors RG"],
+                featured_matches=[
+                    MatchRecommendation(
+                        match_label="Arsenal vs Liverpool",
+                        competition="Premier League",
+                        kickoff_time_utc="2026-12-28T18:00:00Z",
+                        suggested_odds_angle="1: 2.15 / X: 3.30 / 2: 3.10",
+                        campaign_hook="Affiche en direct très serrée !",
+                    )
+                ],
+                sms_draft=SmsCampaignDraft(
+                    sms_text="Arsenal vs Liverpool est en direct !",
+                    target_url="https://play.kora.ai",
+                    featured_match="Arsenal vs Liverpool",
+                ),
+                kpis=CampaignKPIs(
+                    primary_metric="Réactivation 14j",
+                    target_horizon_days=14,
+                    success_criteria=["+10%"],
+                ),
+            )
+            brief_casino = brief_foot.model_copy(
+                update={
+                    "brief_title": "Soirée Casino VIP",
+                    "target_segment": "Passionnés Casino & Crash Games · Modéré",
+                    "recommended_lever": "Bonus Crash & Aviator 100 %",
+                }
+            )
+            p_foot = export_campaign_poster(
+                brief=brief_foot,
+                output_path=root / "foot.png",
+                brand_meta=brand,
+                featured_match_raw={
+                    "competition": "Premier League",
+                    "home_team": "Arsenal",
+                    "away_team": "Liverpool",
+                    "match_status": "live",
+                    "live_score": {"home": 2, "away": 1},
+                    "odds": {"1": 2.15, "X": 3.30, "2": 3.10},
+                    "kickoff_at_utc": "2026-12-28T18:00:00Z",
+                },
+                kpi_meta={"language": "fr", "risk_scope": "Critique"},
+                enable_ai_backdrop=False,
+            )
+            p_casino = export_campaign_poster(
+                brief=brief_casino,
+                output_path=root / "casino.png",
+                brand_meta=brand,
+                featured_match_raw={
+                    "competition": "NBA",
+                    "home_team": "Lakers",
+                    "away_team": "Celtics",
+                    "match_status": "upcoming",
+                    "odds": {"1": 1.85, "X": None, "2": 2.05},
+                    "kickoff_at_utc": "2026-12-29T01:00:00Z",
+                },
+                kpi_meta={"language": "en", "risk_scope": "Modéré"},
+                promo_note="Up to $10 instant cashback on Crash & Aviator!",
+                enable_ai_backdrop=False,
+            )
+            bytes_foot = p_foot.read_bytes()
+            bytes_casino = p_casino.read_bytes()
+            self.assertTrue(bytes_foot.startswith(b"\x89PNG"))
+            self.assertTrue(bytes_casino.startswith(b"\x89PNG"))
+            self.assertNotEqual(bytes_foot, bytes_casino)
+
+    def test_unsplash_backdrop_cache_jargon_filter_and_two_way_odds(self) -> None:
+        import io
+        from unittest.mock import MagicMock, patch
+
+        from PIL import Image
+
+        from app.ai.poster_exporter import (
+            _detect_visual_theme,
+            _fetch_unsplash_backdrop,
+            _resolve_b2c_poster_copy,
+            export_campaign_poster,
+        )
+        from app.ai.schemas import (
+            CampaignKPIs,
+            MarketingBriefV2,
+            MatchRecommendation,
+            PosterCreativeCopy,
+            SmsCampaignDraft,
+        )
+        from app.core.config import Settings
+
+        theme, _, _, _ = _detect_visual_theme("NCAAF", "Tous les profils · Tous à risque", (177, 0, 54))
+        self.assertEqual(theme, "american_football")
+
+        buf = io.BytesIO()
+        Image.new("RGB", (640, 360), (24, 64, 48)).save(buf, format="JPEG")
+        fake_jpeg = buf.getvalue()
+
+        search_resp = MagicMock(status_code=200)
+        search_resp.json.return_value = {
+            "total_pages": 1,
+            "results": [
+                {
+                    "id": "stadium01",
+                    "alt_description": "american football players on stadium turf",
+                    "urls": {"regular": "https://images.unsplash.com/photo-fake-01"},
+                },
+            ],
+        }
+        img_resp = MagicMock(status_code=200, content=fake_jpeg)
+
+        with tempfile.TemporaryDirectory() as tmpdir:
+            root = Path(tmpdir)
+            cache_dir = root / "unsplash_cache"
+            cfg = Settings(unsplash_access_key="fake-unsplash-key")
+
+            mock_client = MagicMock()
+            mock_client.get.side_effect = [search_resp, img_resp]
+            mock_client_cm = MagicMock()
+            mock_client_cm.__enter__.return_value = mock_client
+
+            with patch("app.ai.poster_exporter.httpx.Client", return_value=mock_client_cm):
+                first_img = _fetch_unsplash_backdrop(
+                    "american_football", "NCAAF", "Miami vs Delaware", cfg, cache_dir=cache_dir
+                )
+            self.assertIsNotNone(first_img)
+            self.assertEqual(first_img.size, (1080, 1080))
+            cached_files = list(cache_dir.glob("v3_american_football_*.jpg"))
+            self.assertEqual(len(cached_files), 1)
+
+            # Vérifie le mapping des 58 compétitions de The Odds API / SQLite.
+            for comp, expected in [
+                ("Boxing", "combat"),
+                ("MMA", "combat"),
+                ("Liiga", "hockey"),
+                ("AHL", "hockey"),
+                ("SHL", "hockey"),
+                ("PWHL", "hockey"),
+                ("Mestis", "hockey"),
+                ("HockeyAllsvenskan", "hockey"),
+                ("NBL", "basketball"),
+                ("WNCAAB", "basketball"),
+                ("AFL", "rugby"),
+                ("NRL", "rugby"),
+                ("Handball-Bundesliga", "handball"),
+                ("Big Bash", "cricket"),
+                ("Test Matches", "cricket"),
+                ("One Day Internationals", "cricket"),
+                ("International Twenty20", "cricket"),
+            ]:
+                mapped, _, _, _ = _detect_visual_theme(comp, "Parieurs", (177, 0, 54))
+                self.assertEqual(mapped, expected, f"Mauvais thème pour {comp}")
+
+            # Vérifie le filtre sémantique anti-hors-sujet.
+            from app.ai.poster_exporter import _is_photo_relevant_for_theme
+
+            self.assertFalse(
+                _is_photo_relevant_for_theme(
+                    {"alt_description": "rows of white folding chairs on a college football field for graduation"},
+                    "american_football",
+                )
+            )
+            self.assertTrue(
+                _is_photo_relevant_for_theme(
+                    {"alt_description": "two boxers fighting inside a boxing ring"},
+                    "combat",
+                )
+            )
+            self.assertTrue(
+                _is_photo_relevant_for_theme(
+                    {"alt_description": "american football players on stadium turf"},
+                    "american_football",
+                )
+            )
+
+            # En cas d'erreur réseau Unsplash, le cache local est réutilisé sans crash.
+            failing_client = MagicMock()
+            failing_client.get.side_effect = RuntimeError("Network offline")
+            failing_cm = MagicMock()
+            failing_cm.__enter__.return_value = failing_client
+            with patch("app.ai.poster_exporter.httpx.Client", return_value=failing_cm):
+                cached_img = _fetch_unsplash_backdrop(
+                    "american_football", "NCAAF", "Miami vs Delaware", cfg, cache_dir=cache_dir
+                )
+            self.assertIsNotNone(cached_img)
+
+            # Filtre anti-jargon CRM : rejette les phrases internes et génère une accroche B2C propre.
+            dirty_brief = MarketingBriefV2(
+                brief_title="Plan interne",
+                brand_name="Plateforme Bet 1",
+                target_segment="Tous les profils · Tous à risque",
+                eligible_critical_players=50,
+                responsible_gambling_excluded_count=5,
+                recommended_lever="Relance match phare",
+                campaign_objective="Objectif interne.",
+                mechanics=["Action"],
+                local_payment_integration=["EcoCash"],
+                operational_instructions=["Étape"],
+                compliance_guardrails=["RG"],
+                featured_matches=[
+                    MatchRecommendation(
+                        match_label="Miami (OH) RedHawks vs Delaware Blue Hens",
+                        competition="NCAAF",
+                        kickoff_time_utc="2026-12-22T18:30:00Z",
+                        suggested_odds_angle="1: 2.25 / 2: 1.69",
+                        campaign_hook="Relancer les joueurs dormants",
+                    )
+                ],
+                sms_draft=SmsCampaignDraft(
+                    sms_text="Miami vs Delaware ce soir !",
+                    target_url="https://play.kora.ai",
+                    featured_match="Miami (OH) RedHawks vs Delaware Blue Hens",
+                ),
+                kpis=CampaignKPIs(
+                    primary_metric="Réactivation",
+                    target_horizon_days=14,
+                    success_criteria=["+10%"],
+                ),
+                poster_copy=PosterCreativeCopy(
+                    headline="Relancer les joueurs dormants à risque",
+                    subline="Segment churn critique",
+                    cta_label="OK",
+                ),
+            )
+            h, s, c = _resolve_b2c_poster_copy(
+                dirty_brief, "american_football", "NCAAF", "Miami (OH) RedHawks vs Delaware Blue Hens", "", False, False
+            )
+            joined = f"{h} {s} {c}".lower()
+            for term in ("dormant", "à risque", "churn", "segment", "relancer"):
+                self.assertNotIn(term, joined)
+            self.assertIn(c, {"PARIER MAINTENANT", "JOUER MAINTENANT", "TENTER MA CHANCE", "CHOISIR MON CAMP"})
+
+            out_2way = export_campaign_poster(
+                brief=dirty_brief,
+                output_path=root / "ncaaf_2way.png",
+                brand_meta={"name": "Plateforme Bet 1", "domain": "play.kora.ai", "primary_color": "#B10036", "payment_methods": ["EcoCash"]},
+                featured_match_raw={
+                    "competition": "NCAAF",
+                    "home_team": "Miami (OH) RedHawks",
+                    "away_team": "Delaware Blue Hens",
+                    "match_status": "upcoming",
+                    "odds": {"1": 2.25, "X": None, "2": 1.69},
+                    "kickoff_at_utc": "2026-12-22T18:30:00Z",
+                },
+                kpi_meta={"language": "fr"},
+                enable_ai_backdrop=False,
+                unsplash_cache_dir=cache_dir,
+            )
+            self.assertTrue(out_2way.read_bytes().startswith(b"\x89PNG"))
+
+            # Vérifie que le nom de la plateforme de paris est affiché (jamais play.kora.ai).
+            from app.ai.poster_exporter import _resolve_platform_display_label
+
+            self.assertEqual(
+                _resolve_platform_display_label({"name": "Plateforme Bet 1", "domain": "play.kora.ai"}, "Fallback"),
+                "Plateforme Bet 1",
+            )
+            self.assertEqual(
+                _resolve_platform_display_label({"name": "Plateforme Bet 1", "domain": "bet-platform-1.local"}, "Fallback"),
+                "Plateforme Bet 1",
+            )
+            self.assertEqual(
+                _resolve_platform_display_label({"name": "Plateforme Bet 1", "domain": "bet1.example.com"}, "Fallback"),
+                "bet1.example.com",
+            )
+
+            # Vérifie la diversité des accroches B2C sur plusieurs tirages (sans répétition figée).
+            copies = {
+                _resolve_b2c_poster_copy(dirty_brief, "football", "Premier League", m, "", False, False)[0]
+                for m in (
+                    "Arsenal vs Liverpool", "Chelsea vs City", "Spurs vs United",
+                    "Newcastle vs Villa", "Everton vs Leeds", "Brighton vs Wolves",
+                    "Lyon vs Marseille", "PSG vs Monaco", "Inter vs Milan", "Barca vs Real",
+                )
+            }
+            self.assertGreaterEqual(len(copies), 2)
+
+            # Vérifie que les 5 layouts multi-formats produisent 5 flyers distincts aux bonnes dimensions.
+            from app.ai.poster_exporter import LAYOUT_DIMENSIONS
+
+            rendered = []
+            observed_sizes = set()
+            for lay in ("diagonal_clash", "stadium_hero", "vertical_split", "banner_crest", "gameweek_slate"):
+                lp = export_campaign_poster(
+                    brief=dirty_brief,
+                    output_path=root / f"{lay}.png",
+                    brand_meta={"name": "Plateforme Bet 1", "domain": "play.kora.ai", "primary_color": "#B10036", "payment_methods": ["EcoCash"]},
+                    featured_match_raw={
+                        "competition": "Premier League",
+                        "home_team": "Arsenal",
+                        "away_team": "Liverpool",
+                        "match_status": "live" if lay == "diagonal_clash" else "upcoming",
+                        "live_score": {"home": 2, "away": 1} if lay == "diagonal_clash" else None,
+                        "odds": {"1": 2.15, "X": 3.30, "2": 3.10},
+                        "kickoff_at_utc": "2026-12-26T20:00:00Z",
+                    },
+                    featured_matches_raw=[
+                        {"competition": "Premier League", "home_team": "Arsenal", "away_team": "Liverpool", "odds": {"1": 2.15, "X": 3.30, "2": 3.10}},
+                        {"competition": "Premier League", "home_team": "Chelsea", "away_team": "Newcastle", "odds": {"1": 2.05, "X": 3.45, "2": 3.40}},
+                    ],
+                    kpi_meta={"language": "fr"},
+                    enable_ai_backdrop=False,
+                    unsplash_cache_dir=cache_dir,
+                    layout_override=lay,
+                )
+                with Image.open(lp) as im_check:
+                    self.assertEqual(im_check.size, LAYOUT_DIMENSIONS[lay])
+                    observed_sizes.add(im_check.size)
+                rendered.append(lp.read_bytes())
+                self.assertTrue(rendered[-1].startswith(b"\x89PNG"))
+            self.assertEqual(len(set(rendered)), 5)
+            # Doit inclure au moins un carré, un paysage et un portrait.
+            self.assertIn((1080, 1080), observed_sizes)
+            self.assertIn((1280, 720), observed_sizes)
+            self.assertIn((1200, 750), observed_sizes)
+            self.assertIn((1080, 1350), observed_sizes)
+
+            # Vérifie que 2 appels successifs Unsplash sur le MÊME match écartent le photo_id déjà utilisé.
+            buf2 = io.BytesIO()
+            Image.new("RGB", (640, 360), (14, 92, 138)).save(buf2, format="JPEG")
+            multi_search = MagicMock(status_code=200)
+            multi_search.json.return_value = {
+                "total_pages": 1,
+                "results": [
+                    {
+                        "id": "stadium01",
+                        "alt_description": "american football stadium turf",
+                        "urls": {"regular": "https://images.unsplash.com/photo-fake-01"},
+                    },
+                    {
+                        "id": "stadium02",
+                        "alt_description": "nfl football players on field",
+                        "urls": {"regular": "https://images.unsplash.com/photo-fake-02"},
+                    },
+                ],
+            }
+            img_resp2 = MagicMock(status_code=200, content=buf2.getvalue())
+            multi_client = MagicMock()
+            multi_client.get.side_effect = [multi_search, img_resp2]
+            multi_cm = MagicMock()
+            multi_cm.__enter__.return_value = multi_client
+            with patch("app.ai.poster_exporter.httpx.Client", return_value=multi_cm):
+                second_img = _fetch_unsplash_backdrop(
+                    "american_football", "NCAAF", "Miami vs Delaware", cfg, cache_dir=cache_dir
+                )
+            self.assertIsNotNone(second_img)
+            self.assertEqual(len(list(cache_dir.glob("v3_american_football_*.jpg"))), 2)
+
+    def test_thesportsdb_team_badges_cache_and_poster_rendering(self) -> None:
+        import io
+        from unittest.mock import MagicMock, patch
+
+        from PIL import Image, ImageDraw
+
+        from app.ai.poster_exporter import export_campaign_poster
+        from app.ai.schemas import CampaignKPIs, MarketingBriefV2, MatchRecommendation, SmsCampaignDraft
+        from app.ai.team_badges import fetch_team_badge
+        from app.core.config import Settings
+
+        def _make_shield_bytes(color: tuple[int, int, int, int]) -> bytes:
+            im = Image.new("RGBA", (128, 128), (0, 0, 0, 0))
+            d = ImageDraw.Draw(im)
+            d.polygon([(20, 16), (108, 16), (104, 72), (64, 114), (24, 72)], fill=color, outline=(255, 255, 255, 255), width=5)
+            out = io.BytesIO()
+            im.save(out, format="PNG")
+            return out.getvalue()
+
+        arsenal_png = _make_shield_bytes((220, 38, 38, 255))
+        liverpool_png = _make_shield_bytes((14, 116, 144, 255))
+
+        with tempfile.TemporaryDirectory() as tmpdir:
+            root = Path(tmpdir)
+            badge_dir = root / "badges"
+            cfg = Settings(unsplash_access_key="", thesportsdb_api_key="123")
+
+            # Les sports individuels de combat ne doivent jamais interroger TheSportsDB.
+            with patch("app.ai.team_badges.httpx.Client") as mock_cls:
+                self.assertIsNone(fetch_team_badge("Alistair Overeem", theme_name="combat", settings=cfg, cache_dir=badge_dir))
+                mock_cls.assert_not_called()
+
+            # 1er appel : télécharge et met en cache les 2 blasons.
+            def _mock_search(team_name: str, badge_url: str) -> MagicMock:
+                r = MagicMock(status_code=200)
+                r.json.return_value = {
+                    "teams": [{"strTeam": team_name, "strSport": "Soccer", "strBadge": badge_url}]
+                }
+                return r
+
+            mock_client = MagicMock()
+            mock_client.get.side_effect = [
+                _mock_search("Arsenal", "https://r2.thesportsdb.com/arsenal.png"),
+                MagicMock(status_code=200, content=arsenal_png),
+                _mock_search("Liverpool", "https://r2.thesportsdb.com/liverpool.png"),
+                MagicMock(status_code=200, content=liverpool_png),
+            ]
+            mock_cm = MagicMock()
+            mock_cm.__enter__.return_value = mock_client
+
+            with patch("app.ai.team_badges.httpx.Client", return_value=mock_cm):
+                b1 = fetch_team_badge("Arsenal", theme_name="football", settings=cfg, cache_dir=badge_dir)
+                b2 = fetch_team_badge("Liverpool", theme_name="football", settings=cfg, cache_dir=badge_dir)
+            self.assertIsNotNone(b1)
+            self.assertIsNotNone(b2)
+            self.assertTrue((badge_dir / "arsenal.png").exists())
+            self.assertTrue((badge_dir / "liverpool.png").exists())
+
+            # 2e appel : réutilise le cache local sans appel réseau.
+            with patch("app.ai.team_badges.httpx.Client") as mock_cls_cached:
+                b1_cached = fetch_team_badge("Arsenal", theme_name="football", settings=cfg, cache_dir=badge_dir)
+                self.assertIsNotNone(b1_cached)
+                mock_cls_cached.assert_not_called()
+
+            brief = MarketingBriefV2(
+                brief_title="Plan EPL",
+                brand_name="Plateforme Bet 1",
+                target_segment="Parieurs",
+                eligible_critical_players=50,
+                responsible_gambling_excluded_count=5,
+                recommended_lever="Freebet",
+                campaign_objective="Interne.",
+                mechanics=["M"],
+                local_payment_integration=["EcoCash"],
+                operational_instructions=["E"],
+                compliance_guardrails=["RG"],
+                featured_matches=[
+                    MatchRecommendation(
+                        match_label="Arsenal vs Liverpool",
+                        competition="Premier League",
+                        kickoff_time_utc="2026-12-26T20:00:00Z",
+                        suggested_odds_angle="1 / X / 2",
+                        campaign_hook="Choc",
+                    )
+                ],
+                sms_draft=SmsCampaignDraft(sms_text="Arsenal vs Liverpool", target_url="https://bet1.com", featured_match="Arsenal vs Liverpool"),
+                kpis=CampaignKPIs(primary_metric="Réactivation", target_horizon_days=14, success_criteria=["+10%"]),
+            )
+            match = {
+                "competition": "Premier League",
+                "home_team": "Arsenal",
+                "away_team": "Liverpool",
+                "match_status": "upcoming",
+                "odds": {"1": 2.15, "X": 3.30, "2": 3.10},
+                "kickoff_at_utc": "2026-12-26T20:00:00Z",
+            }
+            # Test fetch_league_badge (mock TheSportsDB lookupleague + cache disque).
+            from app.ai.team_badges import fetch_league_badge
+
+            league_dir = root / "leagues"
+            lg_search = MagicMock(status_code=200)
+            lg_search.json.return_value = {
+                "leagues": [{"strLeague": "English Premier League", "strBadge": "https://r2.thesportsdb.com/epl.png"}]
+            }
+            lg_client = MagicMock()
+            lg_client.get.side_effect = [lg_search, MagicMock(status_code=200, content=arsenal_png)]
+            lg_cm = MagicMock()
+            lg_cm.__enter__.return_value = lg_client
+            with patch("app.ai.team_badges.httpx.Client", return_value=lg_cm):
+                lg_img = fetch_league_badge("Premier League", settings=cfg, cache_dir=league_dir)
+            self.assertIsNotNone(lg_img)
+            self.assertTrue((league_dir / "premier_league.png").exists())
+
+            with patch("app.ai.team_badges.httpx.Client") as lg_cls_cached:
+                self.assertIsNotNone(fetch_league_badge("Premier League", settings=cfg, cache_dir=league_dir))
+                lg_cls_cached.assert_not_called()
+
+            for lay in ("diagonal_clash", "stadium_hero", "vertical_split", "banner_crest", "gameweek_slate"):
+                with_badges = export_campaign_poster(
+                    brief=brief,
+                    output_path=root / f"{lay}_badges.png",
+                    brand_meta={"name": "Plateforme Bet 1", "primary_color": "#B10036", "payment_methods": ["EcoCash"]},
+                    featured_match_raw=match,
+                    featured_matches_raw=[match],
+                    kpi_meta={"language": "fr"},
+                    enable_ai_backdrop=True,
+                    settings=cfg,
+                    unsplash_cache_dir=root / "empty_unsplash",
+                    badge_cache_dir=badge_dir,
+                    league_cache_dir=league_dir,
+                    layout_override=lay,
+                )
+                without_badges = export_campaign_poster(
+                    brief=brief,
+                    output_path=root / f"{lay}_nobadges.png",
+                    brand_meta={"name": "Plateforme Bet 1", "primary_color": "#B10036", "payment_methods": ["EcoCash"]},
+                    featured_match_raw=match,
+                    featured_matches_raw=[match],
+                    kpi_meta={"language": "fr"},
+                    enable_ai_backdrop=False,
+                    settings=cfg,
+                    layout_override=lay,
+                )
+                self.assertTrue(with_badges.read_bytes().startswith(b"\x89PNG"))
+                self.assertNotEqual(with_badges.read_bytes(), without_badges.read_bytes())
 
 
 if __name__ == "__main__":

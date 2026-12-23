@@ -74,6 +74,10 @@ def export_brief_to_pdf(
 
     project_root = Path(__file__).resolve().parents[2]
     logo_file = (project_root / logo_rel) if logo_rel else None
+    kora_light = project_root / "assets" / "brands" / "kora_light.png"
+    # L'en-tête PDF est sombre (#18181B) : utiliser la variante blanche + R rouge pour un contraste net.
+    if logo_file is not None and logo_file.name.lower() in ("kora.png", "kora_pdf.png") and kora_light.exists():
+        logo_file = kora_light
 
     styles = getSampleStyleSheet()
     title_style = ParagraphStyle(

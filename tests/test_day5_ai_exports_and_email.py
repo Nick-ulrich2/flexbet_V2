@@ -3,10 +3,13 @@
 from __future__ import annotations
 
 import io
+import smtplib
 import tempfile
 import unittest
 import zipfile
+from email.message import EmailMessage
 from pathlib import Path
+from unittest.mock import MagicMock, patch
 
 from fastapi.testclient import TestClient
 
@@ -21,7 +24,8 @@ from app.core.config import Settings
 from app.db.database import init_database
 from app.main import create_app
 from app.services.auth_service import seed_default_users
-from app.services.email_service import run_due_email_schedules
+from app.services.collector_service import CollectorError
+from app.services.email_service import _send_via_smtp, run_due_email_schedules
 from tests.test_day4_jobs_and_ml import _build_synthetic_players_csv
 
 
@@ -164,8 +168,9 @@ class Day5AIStrategistExportsAndEmailTest(unittest.TestCase):
         self.assertIn("gsm_segments", cmp_res["sms_meta"])
         self.assertTrue(Path(cmp_res["pdf_path"]).exists())
         self.assertTrue(Path(cmp_res["excel_path"]).exists())
+        self.assertTrue(Path(cmp_res["poster_path"]).exists())
 
-        # 3. Téléchargement PDF & Excel + blocage cross-tenant (403)
+        # 3. Téléchargement PDF, Excel & Affiche PNG + blocage cross-tenant (403)
         res_pdf = self.client.get(f"/api/v1/workspace/plateforme-bet-1/campaigns/{cmp_id}/pdf", headers=hdr_pb)
         self.assertEqual(res_pdf.status_code, 200)
         self.assertTrue(res_pdf.content.startswith(b"%PDF"))
@@ -174,8 +179,14 @@ class Day5AIStrategistExportsAndEmailTest(unittest.TestCase):
         self.assertEqual(res_xls.status_code, 200)
         self.assertTrue(res_xls.content.startswith(b"PK"))
 
+        res_poster = self.client.get(f"/api/v1/workspace/plateforme-bet-1/campaigns/{cmp_id}/poster", headers=hdr_pb)
+        self.assertEqual(res_poster.status_code, 200)
+        self.assertTrue(res_poster.content.startswith(b"\x89PNG"))
+
         res_cross = self.client.get(f"/api/v1/workspace/plateforme-bet-1/campaigns/{cmp_id}/pdf", headers=hdr_wb)
         self.assertEqual(res_cross.status_code, 403)
+        res_poster_cross = self.client.get(f"/api/v1/workspace/plateforme-bet-1/campaigns/{cmp_id}/poster", headers=hdr_wb)
+        self.assertEqual(res_poster_cross.status_code, 403)
 
         # 4. Multi-destinataires + respect strict des drapeaux include_pdf / include_excel
         r1 = self.client.post(
@@ -209,9 +220,13 @@ class Day5AIStrategistExportsAndEmailTest(unittest.TestCase):
         self.assertEqual(len(due_runs), 2)
 
         by_email = {d["recipient_email"]: d for d in due_runs}
-        self.assertEqual(len(by_email["crm1@bet-platform-1.local"]["attachments"]), 2)
-        self.assertEqual(len(by_email["crm2@bet-platform-1.local"]["attachments"]), 1)
-        self.assertTrue(by_email["crm2@bet-platform-1.local"]["attachments"][0].endswith(".xlsx"))
+        self.assertEqual(len(by_email["crm1@bet-platform-1.local"]["attachments"]), 3)
+        self.assertTrue(any(f.endswith(".pdf") for f in by_email["crm1@bet-platform-1.local"]["attachments"]))
+        self.assertTrue(any(f.endswith(".xlsx") for f in by_email["crm1@bet-platform-1.local"]["attachments"]))
+        self.assertTrue(any(f.endswith(".png") for f in by_email["crm1@bet-platform-1.local"]["attachments"]))
+        self.assertEqual(len(by_email["crm2@bet-platform-1.local"]["attachments"]), 2)
+        self.assertTrue(any(f.endswith(".xlsx") for f in by_email["crm2@bet-platform-1.local"]["attachments"]))
+        self.assertTrue(any(f.endswith(".png") for f in by_email["crm2@bet-platform-1.local"]["attachments"]))
 
         # Un second passage immédiat n'envoie rien (car last_sent_at_utc vient d'être mis à jour)
         self.assertEqual(
@@ -351,6 +366,70 @@ class Day5AIStrategistExportsAndEmailTest(unittest.TestCase):
         self.assertIn("Top 3 churn drivers", shared_en)
         self.assertIn("Risk Level", shared_en)
         self.assertNotIn("GGR", shared_en)
+
+    def test_smtp_ssl_465_and_fallback_from_blocked_587(self) -> None:
+        msg = EmailMessage()
+        msg["Subject"] = "Test SMTP"
+        msg["From"] = "sender@example.com"
+        msg["To"] = "dest@example.com"
+        msg.set_content("Hello")
+
+        # 1. Port 465 : utilise SMTP_SSL directement sans appeler SMTP
+        cfg_465 = Settings(
+            smtp_host="smtp.gmail.com",
+            smtp_port=465,
+            smtp_user="sender@example.com",
+            smtp_password="app-password-test",
+        )
+        mock_ssl_server = MagicMock()
+        with (
+            patch("app.services.email_service.smtplib.SMTP") as mock_smtp_cls,
+            patch("app.services.email_service.smtplib.SMTP_SSL") as mock_ssl_cls,
+        ):
+            mock_ssl_cls.return_value.__enter__.return_value = mock_ssl_server
+            _send_via_smtp(msg, cfg_465)
+
+            mock_smtp_cls.assert_not_called()
+            mock_ssl_cls.assert_called_once()
+            self.assertEqual(mock_ssl_cls.call_args.args[:2], ("smtp.gmail.com", 465))
+            mock_ssl_server.login.assert_called_once_with("sender@example.com", "app-password-test")
+            mock_ssl_server.send_message.assert_called_once_with(msg)
+
+        # 2. Port 587 bloqué (TimeoutError) : bascule automatique sur SMTP_SSL port 465
+        cfg_587 = Settings(
+            smtp_host="smtp.gmail.com",
+            smtp_port=587,
+            smtp_user="sender@example.com",
+            smtp_password="app-password-test",
+        )
+        mock_ssl_fallback = MagicMock()
+        with (
+            patch("app.services.email_service.smtplib.SMTP", side_effect=TimeoutError("timed out")) as mock_smtp_cls,
+            patch("app.services.email_service.smtplib.SMTP_SSL") as mock_ssl_cls,
+        ):
+            mock_ssl_cls.return_value.__enter__.return_value = mock_ssl_fallback
+            _send_via_smtp(msg, cfg_587)
+
+            mock_smtp_cls.assert_called_once()
+            mock_ssl_cls.assert_called_once()
+            self.assertEqual(mock_ssl_cls.call_args.args[:2], ("smtp.gmail.com", 465))
+            mock_ssl_fallback.login.assert_called_once_with("sender@example.com", "app-password-test")
+            mock_ssl_fallback.send_message.assert_called_once_with(msg)
+
+        # 3. Port 587 erreur d'authentification : CollectorError 502 sans basculer vers 465
+        with (
+            patch(
+                "app.services.email_service.smtplib.SMTP",
+                side_effect=smtplib.SMTPAuthenticationError(535, b"Bad credentials"),
+            ) as mock_smtp_cls,
+            patch("app.services.email_service.smtplib.SMTP_SSL") as mock_ssl_cls,
+        ):
+            with self.assertRaises(CollectorError) as ctx:
+                _send_via_smtp(msg, cfg_587)
+
+            self.assertEqual(ctx.exception.status_code, 502)
+            mock_smtp_cls.assert_called_once()
+            mock_ssl_cls.assert_not_called()
 
 
 if __name__ == "__main__":

@@ -6,6 +6,7 @@ data/*.db
 data/*.db-*
 data/uploads/
 data/exports/
+data/cache/
 models/*.joblib
 models/*.pkl
 *.log

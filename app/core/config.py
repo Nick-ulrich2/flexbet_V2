@@ -55,11 +55,17 @@ class Settings(BaseModel):
     # Clé légale The Odds API pour récupérer les matchs, scores et cotes (/matches).
     odds_api_key: str = os.getenv("ODDS_API_KEY", "").strip()
 
+    # Clé API Unsplash pour récupérer des photos d'ambiance sportives libres de droits sur les affiches.
+    unsplash_access_key: str = os.getenv("UNSPLASH_ACCESS_KEY", "").strip()
+
+    # Clé API TheSportsDB pour récupérer les blasons PNG transparents des équipes (123 = clé publique gratuite V1).
+    thesportsdb_api_key: str = os.getenv("THESPORTSDB_API_KEY", "123").strip()
+
     # Paramètres Google Gemini pour l'IA Stratège (/campaigns).
     gemini_api_key: str = os.getenv("GEMINI_API_KEY", "").strip()
-    gemini_dev_model: str = os.getenv("GEMINI_DEV_MODEL", "gemini-2.5-flash").strip()
+    gemini_dev_model: str = os.getenv("GEMINI_DEV_MODEL", "gemini-3.5-flash-lite").strip()
     gemini_prod_models: list[str] = _split_csv_env_list(
-        os.getenv("GEMINI_PROD_MODELS", "gemini-2.5-flash,gemini-2.5-flash-lite")
+        os.getenv("GEMINI_PROD_MODELS", "gemini-3.5-flash-lite,gemini-3.5-flash")
     )
     # Temps maximal d'attente pour un appel Gemini (25 000 ms = 25 secondes).
     gemini_timeout_ms: int = int(os.getenv("GEMINI_TIMEOUT_MS", "25000") or "25000")

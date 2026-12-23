@@ -13,6 +13,7 @@ from __future__ import annotations
 import json
 import logging
 import smtplib
+import ssl
 import uuid
 from datetime import datetime, timezone
 from email.message import EmailMessage
@@ -171,6 +172,64 @@ def create_email_schedule(
     }
 
 
+def _send_via_smtp(msg: EmailMessage, cfg: Settings) -> None:
+    """Envoie un e-mail via SMTP_SSL (port 465) ou STARTTLS (ex. 587) avec bascule auto 587 → 465."""
+    ssl_context = ssl.create_default_context()
+    ports_tried: list[int] = []
+
+    if cfg.smtp_port == 465:
+        ports_tried.append(465)
+        try:
+            with smtplib.SMTP_SSL(cfg.smtp_host, 465, timeout=15, context=ssl_context) as server:
+                server.login(cfg.smtp_user, cfg.smtp_password)
+                server.send_message(msg)
+            return
+        except (OSError, smtplib.SMTPException) as exc:
+            raise CollectorError(
+                f"Échec de l'envoi SMTP SSL ({cfg.smtp_host}:465) : {exc}. "
+                "Vérifiez votre connexion Internet, votre pare-feu ou votre mot de passe d'application.",
+                status_code=502,
+            ) from exc
+
+    ports_tried.append(cfg.smtp_port)
+    try:
+        with smtplib.SMTP(cfg.smtp_host, cfg.smtp_port, timeout=15) as server:
+            server.starttls(context=ssl_context)
+            server.login(cfg.smtp_user, cfg.smtp_password)
+            server.send_message(msg)
+        return
+    except smtplib.SMTPException as exc:
+        raise CollectorError(
+            f"Échec de l'envoi SMTP ({cfg.smtp_host}:{cfg.smtp_port}) : {exc}",
+            status_code=502,
+        ) from exc
+    except OSError as exc:
+        if cfg.smtp_port != 587:
+            raise CollectorError(
+                f"Échec de l'envoi SMTP ({cfg.smtp_host}:{cfg.smtp_port}) : {exc}. "
+                "Vérifiez votre connexion réseau ou pare-feu.",
+                status_code=502,
+            ) from exc
+        logger.info(
+            "Connexion SMTP %s:587 impossible (%s) — nouvelle tentative automatique sur le port 465 (SSL).",
+            cfg.smtp_host,
+            exc,
+        )
+        ports_tried.append(465)
+        try:
+            with smtplib.SMTP_SSL(cfg.smtp_host, 465, timeout=15, context=ssl_context) as server:
+                server.login(cfg.smtp_user, cfg.smtp_password)
+                server.send_message(msg)
+            return
+        except (OSError, smtplib.SMTPException) as fallback_exc:
+            tried_label = " et ".join(str(p) for p in ports_tried)
+            raise CollectorError(
+                f"Échec de l'envoi SMTP ({cfg.smtp_host}, ports testés : {tried_label}) : {fallback_exc}. "
+                "Le réseau/FAI ou le pare-feu bloque probablement les ports SMTP sortants.",
+                status_code=502,
+            ) from fallback_exc
+
+
 def _deliver_single_recipient(
     tenant: dict[str, Any],
     cmp_row: dict[str, Any],
@@ -195,6 +254,10 @@ def _deliver_single_recipient(
     msg["From"] = cfg.smtp_from or cfg.smtp_user or f"crm-{tenant['slug']}@kora.ai"
     msg["To"] = recipient_email
 
+    poster_raw = str(cmp_row.get("banner_image_path") or blob.get("poster_path") or "")
+    poster_path = Path(poster_raw) if poster_raw else None
+    has_poster = bool(poster_path and poster_path.is_file())
+
     body_lines = [
         f"Plateforme : {platform_line}",
         f"Segment ciblé : {cmp_row['target_segment']}",
@@ -206,6 +269,9 @@ def _deliver_single_recipient(
         "SMS prêt pour envoi :",
         f"{cmp_row['sms_text']}",
     ]
+    if has_poster:
+        body_lines.append("")
+        body_lines.append("Affiche visuelle de la campagne incluse en pièce jointe (PNG).")
     msg.set_content("\n".join(body_lines))
 
     attached_files: list[str] = []
@@ -231,21 +297,21 @@ def _deliver_single_recipient(
             )
             attached_files.append(excel_path.name)
 
+    if has_poster and poster_path is not None:
+        msg.add_attachment(
+            poster_path.read_bytes(),
+            maintype="image",
+            subtype="png",
+            filename=poster_path.name,
+        )
+        attached_files.append(poster_path.name)
+
     sent_at = _utc_now_iso()
     smtp_ready = bool(cfg.smtp_host and cfg.smtp_user and cfg.smtp_password)
     eml_archive_path = ""
 
     if smtp_ready:
-        try:
-            with smtplib.SMTP(cfg.smtp_host, cfg.smtp_port, timeout=15) as server:
-                server.starttls()
-                server.login(cfg.smtp_user, cfg.smtp_password)
-                server.send_message(msg)
-        except (OSError, smtplib.SMTPException) as exc:
-            raise CollectorError(
-                f"Échec de l'envoi SMTP ({cfg.smtp_host}:{cfg.smtp_port}) : {exc}",
-                status_code=502,
-            ) from exc
+        _send_via_smtp(msg, cfg)
         delivery_status = "sent_smtp"
     else:
         mail_dir = (exports_root or EXPORTS_DIR) / tenant["slug"] / "emails"

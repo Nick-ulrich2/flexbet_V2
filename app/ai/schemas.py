@@ -50,6 +50,26 @@ class CampaignKPIs(BaseModel):
     success_criteria: list[str] = Field(..., min_length=1, description="Critères mesurables de succès")
 
 
+class PosterCreativeCopy(BaseModel):
+    """Texte publicitaire B2C dédié uniquement à l'affiche client (sans jargon CRM interne)."""
+
+    headline: str = Field(
+        default="",
+        max_length=90,
+        description="Accroche client courte (4 à 8 mots) orientée émotion/enjeu, style grand bookmaker.",
+    )
+    subline: str = Field(
+        default="",
+        max_length=160,
+        description="Sous-titre positif et engageant (ou promotion active) qui donne envie au joueur de participer.",
+    )
+    cta_label: str = Field(
+        default="",
+        max_length=32,
+        description="Texte court du bouton d'action en majuscules (2 à 3 mots, ex: PARIER MAINTENANT).",
+    )
+
+
 class MarketingBriefV2(BaseModel):
     """Cahier des charges complet renvoyé par Gemini puis exporté en PDF."""
 
@@ -67,6 +87,10 @@ class MarketingBriefV2(BaseModel):
     featured_matches: list[MatchRecommendation] = Field(..., min_length=1, description="Matchs réels du flux légal")
     sms_draft: SmsCampaignDraft
     kpis: CampaignKPIs
+    poster_copy: PosterCreativeCopy | None = Field(
+        default=None,
+        description="Copywriting publicitaire client dédié à l'affiche PNG (zéro jargon interne CRM).",
+    )
 
 
 class CampaignGenerateRequest(BaseModel):

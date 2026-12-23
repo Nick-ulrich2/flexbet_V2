@@ -17,6 +17,7 @@ import { useCallback, useEffect, useMemo, useState } from "react";
 import {
   FileSpreadsheet,
   FileText,
+  Image as ImageIcon,
   Loader2,
   MessageSquare,
   Plus,
@@ -41,6 +42,7 @@ import {
   ApiError,
   downloadCampaignExport,
   fetchCampaigns,
+  fetchCampaignPosterUrl,
   fetchChurnSummary,
   fetchMarketSnapshot,
   generateCampaign,
@@ -94,7 +96,13 @@ export default function CampaignsPage() {
   const [smsDraft, setSmsDraft] = useState<string>("");
   const [savingSms, setSavingSms] = useState<boolean>(false);
   const [copiedSms, setCopiedSms] = useState<boolean>(false);
-  const [downloadingKind, setDownloadingKind] = useState<"pdf" | "excel" | null>(null);
+  const [downloadingKind, setDownloadingKind] = useState<"pdf" | "excel" | "poster" | null>(null);
+  const [posterPreviewUrl, setPosterPreviewUrl] = useState<string | null>(null);
+  const [posterDims, setPosterDims] = useState<{
+    url: string;
+    w: number;
+    h: number;
+  } | null>(null);
 
   // Formulaire "+ Nouvelle campagne"
   const [targetPersona, setTargetPersona] = useState<string>("ALL");
@@ -284,6 +292,36 @@ export default function CampaignsPage() {
     [campaigns, selectedId]
   );
 
+  // Charge l'aperçu visuel de l'affiche PNG de la campagne active (avec nettoyage mémoire).
+  useEffect(() => {
+    let active = true;
+    let objectUrl: string | null = null;
+    async function loadPoster() {
+      await Promise.resolve();
+      if (!active) return;
+      if (!session || !selected?.poster_path) {
+        setPosterPreviewUrl(null);
+        return;
+      }
+      const nextUrl = await fetchCampaignPosterUrl(
+        session.tenant.slug,
+        session.token,
+        selected.campaign_id
+      );
+      if (!active) {
+        if (nextUrl) window.URL.revokeObjectURL(nextUrl);
+        return;
+      }
+      objectUrl = nextUrl;
+      setPosterPreviewUrl(nextUrl);
+    }
+    void loadPoster();
+    return () => {
+      active = false;
+      if (objectUrl) window.URL.revokeObjectURL(objectUrl);
+    };
+  }, [selected?.campaign_id, selected?.poster_path, session]);
+
   const liveMatches = useMemo(
     () => matches.filter((m) => m.match_status === "live"),
     [matches]
@@ -467,7 +505,7 @@ export default function CampaignsPage() {
     }
   };
 
-  const handleDownload = async (kind: "pdf" | "excel") => {
+  const handleDownload = async (kind: "pdf" | "excel" | "poster") => {
     if (!session || !selected) return;
     setDownloadingKind(kind);
     setFeedback(null);
@@ -523,6 +561,7 @@ export default function CampaignsPage() {
         sms_target_url: res.brief.sms_draft.target_url,
         pdf_path: res.pdf_path,
         excel_path: res.excel_path,
+        poster_path: res.poster_path,
         exported_targets_count: res.exported_targets_count,
         model_used: res.model_used,
         brief: res.brief,
@@ -763,9 +802,62 @@ export default function CampaignsPage() {
                         )}
                         {t("Télécharger Excel", "Download Excel")}
                       </button>
+
+                      {selected.poster_path && (
+                        <button
+                          type="button"
+                          onClick={() => handleDownload("poster")}
+                          disabled={downloadingKind !== null}
+                          className="inline-flex items-center gap-2 rounded-xl border border-slate-300 bg-white px-4 py-2.5 text-xs font-semibold text-slate-900 shadow-sm hover:bg-slate-50 disabled:opacity-60 transition-colors"
+                        >
+                          {downloadingKind === "poster" ? (
+                            <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                          ) : (
+                            <ImageIcon className="h-3.5 w-3.5 text-[#DC2626]" />
+                          )}
+                          {t("Télécharger Affiche", "Download Poster")}
+                        </button>
+                      )}
                     </div>
                   </div>
                 </section>
+
+                {/* Aperçu visuel de l'affiche générée automatiquement pour la campagne */}
+                {posterPreviewUrl && (
+                  <section className="rounded-2xl border border-slate-200 bg-white p-4 sm:p-5 shadow-sm">
+                    <div className="mb-3 flex items-center justify-between gap-2">
+                      <div className="flex items-center gap-2">
+                        <ImageIcon className="h-4 w-4 text-[#DC2626]" />
+                        <h3 className="text-sm font-bold text-slate-900">
+                          {t(
+                            "Affiche visuelle générée pour cette campagne",
+                            "Generated campaign poster"
+                          )}
+                        </h3>
+                      </div>
+                      <span className="rounded-full bg-slate-100 px-2.5 py-0.5 text-[11px] font-semibold text-slate-600">
+                        {posterDims && posterDims.url === posterPreviewUrl
+                          ? `${posterDims.w} × ${posterDims.h} · PNG`
+                          : "PNG · HD"}
+                      </span>
+                    </div>
+                    <div className="flex justify-center overflow-hidden rounded-xl border border-slate-200 bg-slate-950 p-3 sm:p-5">
+                      {/* eslint-disable-next-line @next/next/no-img-element */}
+                      <img
+                        src={posterPreviewUrl}
+                        alt={selected.brief.brief_title}
+                        onLoad={(e) =>
+                          setPosterDims({
+                            url: posterPreviewUrl,
+                            w: e.currentTarget.naturalWidth,
+                            h: e.currentTarget.naturalHeight,
+                          })
+                        }
+                        className="max-h-[580px] w-auto max-w-full rounded-lg object-contain shadow-lg"
+                      />
+                    </div>
+                  </section>
+                )}
 
                 {/* 2. GRILLE 2 COLONNES : GAUCHE = ESPACE SMS, DROITE = PLAN D'ACTION (3 ONGLETS) */}
                 <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
