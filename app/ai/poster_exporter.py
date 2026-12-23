@@ -15,7 +15,7 @@ CONTEXTE DANS LE PROJET :
     registre anti-répétition `_recent_ids.json`, couverture des 58 compétitions de la base).
   - **Blasons PNG transparents** des équipes (`searchteams.php`) et logo officiel de la compétition
     (`lookupleague.php`) via TheSportsDB avec cache disque et repli propre sans blason (Boxe/MMA).
-  - **1 seule accroche courte punchy** + CTA fort + cotes officielles + paiements locaux +
+  - **Accroche punchy + texte marketing CTA persuasif + bouton d'action** + cotes officielles + paiements locaux +
     nom commercial de la **plateforme de paris** (jamais `play.kora.ai`) + pictogramme rond `-18`.
 """
 
@@ -128,106 +128,106 @@ _EN_MONTHS = {
     7: "JUL", 8: "AUG", 9: "SEP", 10: "OCT", 11: "NOV", 12: "DEC",
 }
 
-# Accroches courtes et punchy (1 seule ligne aérée sur l'affiche) — FR / EN.
+# Accroches punchy + texte marketing persuasif guidant le Call-to-Action — FR / EN.
 _B2C_VARIANTS_FR: dict[str, list[tuple[str, str, str]]] = {
     "live": [
-        ("LE MATCH S'EMBALLE !", "Saisissez les cotes en direct.", "PARIER EN DIRECT"),
-        ("TOUT SE JOUE MAINTENANT !", "Chaque seconde peut tout changer.", "MISER EN LIVE"),
-        ("ADRÉNALINE EN DIRECT !", "Choisissez votre camp dès maintenant.", "JOUER EN DIRECT"),
+        ("LE MATCH S'EMBALLE !", "Les cotes évoluent à chaque action. Validez votre pari en direct avant le prochain but !", "PARIER EN DIRECT"),
+        ("TOUT SE JOUE MAINTENANT !", "Profitez de la tension du live et saisissez les meilleures cotes instantanément.", "MISER EN LIVE"),
+        ("ADRÉNALINE EN DIRECT !", "Le moment décisif approche. Placez votre pronostic live et vibrez à chaque seconde.", "JOUER EN DIRECT"),
     ],
     "football": [
-        ("SOIRÉE DE GRAND FOOTBALL !", "Placez votre pronostic avant le coup d'envoi.", "PARIER MAINTENANT"),
-        ("FAITES VIBRER LE STADE !", "Les cotes officielles vous attendent.", "JOUER MAINTENANT"),
-        ("L'HEURE DU GRAND CHOC !", "Faites confiance à votre instinct.", "TENTER MA CHANCE"),
-        ("VIVEZ CHAQUE BUT !", "Misez sur votre favori ce soir.", "ENTRER DANS LE JEU"),
+        ("SOIRÉE DE GRAND FOOTBALL !", "Votre pronostic peut faire la différence ce soir. Placez votre mise avant le coup d'envoi !", "PARIER MAINTENANT"),
+        ("FAITES VIBRER LE STADE !", "Cotes officielles et paiements rapides : entrez dans le match et visez la victoire.", "JOUER MAINTENANT"),
+        ("L'HEURE DU GRAND CHOC !", "Faites confiance à votre instinct et validez votre ticket avant le sifflet initial.", "TENTER MA CHANCE"),
+        ("VIVEZ CHAQUE BUT !", "Misez sur votre favori ce soir et profitez d'une expérience de pari rapide et sécurisée.", "ENTRER DANS LE JEU"),
     ],
     "american_football": [
-        ("CHAQUE YARD COMPTE !", "Les cotes {comp} sont ouvertes.", "PARIER MAINTENANT"),
-        ("PRÊT POUR LE TOUCHDOWN ?", "Choisissez votre équipe favorite.", "JOUER MAINTENANT"),
-        ("DUEL SOUS HAUTE TENSION !", "Misez sur votre vainqueur ce soir.", "CHOISIR MON CAMP"),
+        ("CHAQUE YARD COMPTE !", "Les cotes {comp} sont ouvertes. Soutenez votre équipe favorite jusqu'au touchdown final !", "PARIER MAINTENANT"),
+        ("PRÊT POUR LE TOUCHDOWN ?", "Choisissez votre vainqueur avant le coup d'envoi et vivez chaque action à fond.", "JOUER MAINTENANT"),
+        ("DUEL SOUS HAUTE TENSION !", "Analysez l'affiche du soir, validez votre mise et décrochez votre victoire.", "CHOISIR MON CAMP"),
     ],
     "basketball": [
-        ("LE PARQUET S'ENFLAMME !", "Saisissez les cotes avant l'entre-deux.", "PARIER MAINTENANT"),
-        ("MONEY TIME CE SOIR !", "Deux équipes, un seul vainqueur.", "JOUER MAINTENANT"),
+        ("LE PARQUET S'ENFLAMME !", "Saisissez les cotes avant l'entre-deux et misez sur l'équipe qui fera la différence.", "PARIER MAINTENANT"),
+        ("MONEY TIME CE SOIR !", "Deux équipes, un seul vainqueur. Validez votre ticket et vivez chaque panier décisif.", "JOUER MAINTENANT"),
     ],
     "combat": [
-        ("LE GONG VA RETENTIR !", "Choisissez votre champion avant le round 1.", "PARIER MAINTENANT"),
-        ("QUI RESTERA DEBOUT ?", "Les meilleures cotes du combat.", "JOUER MAINTENANT"),
+        ("LE GONG VA RETENTIR !", "Choisissez votre champion avant le round 1 et profitez des meilleures cotes du combat.", "PARIER MAINTENANT"),
+        ("QUI RESTERA DEBOUT ?", "Un coup peut tout changer : placez votre pronostic avant l'entrée sur le ring.", "JOUER MAINTENANT"),
     ],
     "hockey": [
-        ("CHOC SUR LA GLACE !", "Les cotes {comp} sont ouvertes.", "PARIER MAINTENANT"),
-        ("FACE-OFF CE SOIR !", "Misez avant le coup d'envoi.", "JOUER MAINTENANT"),
+        ("CHOC SUR LA GLACE !", "Les cotes {comp} sont prêtes. Misez avant le premier engagement et suivez l'action !", "PARIER MAINTENANT"),
+        ("FACE-OFF CE SOIR !", "Saisissez votre avantage avant le coup d'envoi sur ce grand duel de hockey.", "JOUER MAINTENANT"),
     ],
     "rugby": [
-        ("LE CHOC DES TITANS !", "Placez votre pari avant le coup de sifflet.", "PARIER MAINTENANT"),
-        ("ESSAI DÉCISIF EN VUE !", "Vivez toute la puissance de {comp}.", "JOUER MAINTENANT"),
+        ("LE CHOC DES TITANS !", "Placez votre pari avant le coup de sifflet et vibrez sur chaque essai décisif.", "PARIER MAINTENANT"),
+        ("ESSAI DÉCISIF EN VUE !", "Vivez toute la puissance de {comp} et validez votre pronostic dès maintenant.", "JOUER MAINTENANT"),
     ],
     "handball": [
-        ("DUEL À 100 À L'HEURE !", "Misez sur votre vainqueur en {comp}.", "PARIER MAINTENANT"),
-        ("QUI DOMINERA LE PARQUET ?", "Les cotes officielles sont prêtes.", "JOUER MAINTENANT"),
+        ("DUEL À 100 À L'HEURE !", "Misez sur votre vainqueur en {comp} avant le coup d'envoi et suivez le rythme.", "PARIER MAINTENANT"),
+        ("QUI DOMINERA LE PARQUET ?", "Les cotes officielles sont ouvertes : choisissez votre camp et tentez le coup.", "JOUER MAINTENANT"),
     ],
     "cricket": [
-        ("CHAQUE RUN COMPTE !", "Choisissez votre équipe sur {comp}.", "PARIER MAINTENANT"),
-        ("PLACE AU GRAND MATCH !", "Les cotes officielles sont ouvertes.", "JOUER MAINTENANT"),
+        ("CHAQUE RUN COMPTE !", "Choisissez votre équipe sur {comp} et placez votre mise avant la première balle.", "PARIER MAINTENANT"),
+        ("PLACE AU GRAND MATCH !", "Les cotes officielles sont ouvertes : faites parler votre intuition dès aujourd'hui.", "JOUER MAINTENANT"),
     ],
     "tennis": [
-        ("BALLE DE MATCH !", "Misez avant le premier service.", "PARIER MAINTENANT"),
+        ("BALLE DE MATCH !", "Misez avant le premier service et accompagnez votre joueur jusqu'à la victoire.", "PARIER MAINTENANT"),
     ],
     "casino": [
-        ("TENTEZ LE COUP D'ÉCLAT !", "Des sensations fortes à chaque tour.", "JOUER MAINTENANT"),
+        ("TENTEZ LE COUP D'ÉCLAT !", "Rejoignez les tables maintenant et vivez des sensations fortes à chaque tour.", "JOUER MAINTENANT"),
     ],
     "vip": [
-        ("AFFICHE DES GRANDS JOUEURS !", "Vivez {comp} au plus haut niveau.", "ENTRER MAINTENANT"),
+        ("AFFICHE DES GRANDS JOUEURS !", "Vivez {comp} au plus haut niveau avec des cotes exclusives et un jeu sans attente.", "ENTRER MAINTENANT"),
     ],
     "general": [
-        ("À VOUS DE JOUER !", "Faites votre pronostic sur {comp}.", "PARIER MAINTENANT"),
-        ("FAITES CONFIANCE À VOTRE INSTINCT !", "Choisissez votre camp dès maintenant.", "JOUER MAINTENANT"),
+        ("À VOUS DE JOUER !", "Faites votre pronostic sur {comp} avant le coup d'envoi et profitez de cotes compétitives.", "PARIER MAINTENANT"),
+        ("FAITES CONFIANCE À VOTRE INSTINCT !", "Choisissez votre camp dès maintenant et misez en quelques secondes.", "JOUER MAINTENANT"),
     ],
 }
 
 _B2C_VARIANTS_EN: dict[str, list[tuple[str, str, str]]] = {
     "live": [
-        ("EVERY SECOND COUNTS!", "Lock in your live odds right now.", "BET LIVE NOW"),
-        ("ACTION IS HEATING UP!", "Pick your side before the next swing.", "PLAY LIVE"),
+        ("EVERY SECOND COUNTS!", "Odds shift with every play. Lock in your live bet before the next big moment!", "BET LIVE NOW"),
+        ("ACTION IS HEATING UP!", "Pick your side right now and grab sharp in-play odds before the next swing.", "PLAY LIVE"),
     ],
     "football": [
-        ("BIG MATCHDAY ENERGY!", "Back your winner before kickoff.", "BET NOW"),
-        ("SHOWTIME ON THE PITCH!", "Official {comp} odds are ready.", "PLAY NOW"),
-        ("TRUST YOUR INSTINCT!", "Pick your winning side today.", "PICK WINNER"),
+        ("BIG MATCHDAY ENERGY!", "Your call can win tonight. Back your favorite before kickoff with top official odds!", "BET NOW"),
+        ("SHOWTIME ON THE PITCH!", "Official {comp} odds are live and payouts are fast. Step in and pick your winner!", "PLAY NOW"),
+        ("TRUST YOUR INSTINCT!", "Choose your winning side ahead of kickoff and turn matchday passion into action.", "PICK WINNER"),
     ],
     "american_football": [
-        ("GRIDIRON SHOWDOWN!", "Every drive counts — back your side.", "BET NOW"),
-        ("READY FOR KICKOFF?", "Sharp {comp} odds available now.", "PLAY NOW"),
+        ("GRIDIRON SHOWDOWN!", "Every drive counts — back your side before kickoff and ride every touchdown!", "BET NOW"),
+        ("READY FOR KICKOFF?", "Sharp {comp} odds are ready now. Lock in your pick before the clock starts!", "PLAY NOW"),
     ],
     "basketball": [
-        ("GAME TIME ON COURT!", "Back your team before tip-off.", "BET NOW"),
+        ("GAME TIME ON COURT!", "Back your team before tip-off and catch every clutch moment with top odds.", "BET NOW"),
     ],
     "combat": [
-        ("FIGHT NIGHT IS HERE!", "Pick your champion before round one.", "BET NOW"),
+        ("FIGHT NIGHT IS HERE!", "One punch changes everything. Pick your champion before round one begins!", "BET NOW"),
     ],
     "hockey": [
-        ("FACE-OFF ON THE ICE!", "Back your team before puck drop.", "BET NOW"),
+        ("FACE-OFF ON THE ICE!", "Back your team before puck drop and lock in sharp official odds now.", "BET NOW"),
     ],
     "rugby": [
-        ("POWER ON THE PITCH!", "Pick your winner ahead of kickoff.", "BET NOW"),
+        ("POWER ON THE PITCH!", "Pick your winner ahead of kickoff and feel every decisive try.", "BET NOW"),
     ],
     "handball": [
-        ("FAST-PACED ACTION!", "Back your side before throw-off.", "BET NOW"),
+        ("FAST-PACED ACTION!", "Back your side before throw-off and play the sharpest odds tonight.", "BET NOW"),
     ],
     "cricket": [
-        ("EVERY WICKET MATTERS!", "Make your match call today.", "BET NOW"),
+        ("EVERY WICKET MATTERS!", "Make your match call on {comp} before the first ball is bowled.", "BET NOW"),
     ],
     "tennis": [
-        ("MATCH POINT ENERGY!", "Back your player ahead of the serve.", "BET NOW"),
+        ("MATCH POINT ENERGY!", "Back your player ahead of the serve and ride every rally to victory.", "BET NOW"),
     ],
     "casino": [
-        ("FEEL THE THRILL!", "Step in and make every round count.", "PLAY NOW"),
+        ("FEEL THE THRILL!", "Step in now and turn every round into pure excitement with instant payouts.", "PLAY NOW"),
     ],
     "vip": [
-        ("PLAY AT THE TOP!", "Exclusive {comp} action awaits.", "ENTER NOW"),
+        ("PLAY AT THE TOP!", "Exclusive {comp} action awaits — lock in your pick with priority service.", "ENTER NOW"),
     ],
     "general": [
-        ("BACK YOUR INSTINCT!", "Official {comp} odds are live now.", "BET NOW"),
+        ("BACK YOUR INSTINCT!", "Official {comp} odds are live now. Place your pick in seconds!", "BET NOW"),
     ],
 }
 
@@ -964,10 +964,10 @@ def _draw_odds_centered(
     canvas = _composite_shapes(canvas, _cards)
     draw = ImageDraw.Draw(canvas)
     is_compact = card_h < 62
-    lbl_font = _load_font(12 if is_compact else 14, style="bold")
-    val_font = _load_font(22 if is_compact else 30, style="display")
-    lbl_y = y + (14 if is_compact else 18)
-    val_y = y + (36 if is_compact else 49)
+    lbl_font = _load_font(11 if is_compact else 14, style="bold")
+    val_font = _load_font(21 if is_compact else 30, style="display")
+    lbl_y = y + (13 if is_compact else 18)
+    val_y = y + (34 if is_compact else 49)
     for idx, (label, val) in enumerate(entries):
         x0 = start_x + idx * (card_w + gap)
         is_hi = idx == 0
@@ -991,22 +991,79 @@ def _draw_cta_centered(
     clean_lbl = (label or "PARIER MAINTENANT").strip().upper()
     measure = ImageDraw.Draw(canvas)
     tb = measure.textbbox((0, 0), clean_lbl, font=btn_font)
-    btn_w = max(250, (tb[2] - tb[0]) + 84)
-    btn_h = 56
+    btn_w = max(210, (tb[2] - tb[0]) + 76)
+    btn_h = 54
     x0 = center_x - btn_w // 2
     y0 = center_y - btn_h // 2
     x1 = x0 + btn_w
     y1 = y0 + btn_h
 
     def _paint(d: ImageDraw.ImageDraw) -> None:
-        d.rounded_rectangle([x0 + 2, y0 + 5, x1 + 2, y1 + 5], radius=28, fill=(0, 0, 0, 125))
-        d.rounded_rectangle([x0, y0, x1, y1], radius=28, fill=(*fill_rgb, 255))
-        ax = x1 - 28
+        d.rounded_rectangle([x0 + 2, y0 + 5, x1 + 2, y1 + 5], radius=27, fill=(0, 0, 0, 125))
+        d.rounded_rectangle([x0, y0, x1, y1], radius=27, fill=(*fill_rgb, 255))
+        ax = x1 - 26
         d.line([(ax - 6, center_y - 7), (ax + 2, center_y), (ax - 6, center_y + 7)], fill=(*text_rgb, 255), width=3)
 
     canvas = _composite_shapes(canvas, _paint)
-    ImageDraw.Draw(canvas).text((x0 + 32, center_y), clean_lbl, font=btn_font, fill=(*text_rgb, 255), anchor="lm")
+    text_cx = center_x - 10
+    ImageDraw.Draw(canvas).text((text_cx, center_y), clean_lbl, font=btn_font, fill=(*text_rgb, 255), anchor="mm")
     return canvas
+
+
+def _draw_marketing_cta_block(
+    canvas: Image.Image,
+    center_x: int,
+    headline_y: int,
+    cta_y: int,
+    headline: str,
+    subline: str,
+    cta: str,
+    max_width: int,
+    cta_fill: tuple[int, int, int],
+    cta_text: tuple[int, int, int],
+) -> Image.Image:
+    """Affiche le bloc marketing complet : accroche punchy + argumentaire persuasif (1-2 lignes) + bouton CTA."""
+    measure = ImageDraw.Draw(canvas)
+    h_text = (headline or "").strip().upper()
+    if h_text:
+        h_font = _fit_display_font(measure, h_text, max_width=max_width, start_size=34, min_size=22)
+        canvas = _draw_shadow_text(
+            canvas,
+            (center_x, headline_y),
+            h_text,
+            h_font,
+            fill=(255, 255, 255, 255),
+            shadow_offset=(2, 3),
+            anchor="mm",
+        )
+
+    clean_sub = (subline or "").strip()
+    if clean_sub:
+        sub_font = _load_font(20 if max_width >= 600 else 19, style="bold")
+        lines = _wrap_text(ImageDraw.Draw(canvas), clean_sub, sub_font, max_width=max_width, max_lines=2)
+        # Si le texte est encore trop long sur 2 lignes en colonne étroite, descend légèrement le corps.
+        if len(lines) == 2 and lines[-1].endswith("...") and max_width < 600:
+            sub_font = _load_font(17, style="bold")
+            lines = _wrap_text(ImageDraw.Draw(canvas), clean_sub, sub_font, max_width=max_width, max_lines=2)
+        line_h = 25 if max_width >= 600 else 23
+        avail_top = headline_y + 24
+        avail_bot = cta_y - 34
+        total_h = len(lines) * line_h
+        extra = max(0, avail_bot - avail_top - total_h)
+        block_top = avail_top + min(12, extra // 3)
+        for i, line in enumerate(lines):
+            ly = block_top + i * line_h + line_h // 2
+            canvas = _draw_shadow_text(
+                canvas,
+                (center_x, ly),
+                line,
+                sub_font,
+                fill=(255, 248, 240, 250),
+                shadow_offset=(1, 2),
+                anchor="mm",
+            )
+
+    return _draw_cta_centered(canvas, center_x=center_x, center_y=cta_y, label=cta, fill_rgb=cta_fill, text_rgb=cta_text)
 
 
 def _draw_minus_18_badge(canvas: Image.Image, center_x: int, center_y: int, radius: int = 19) -> Image.Image:
@@ -1151,11 +1208,21 @@ def _render_diagonal_clash(ctx: dict[str, Any]) -> Image.Image:
         if ctx["team_b"]:
             canvas = _draw_chevron_banner(canvas, 560, 612, 1080, 672, _short_team_name(ctx["team_b"], 19), (255, 255, 255, 250), (14, 18, 28, 255), point_side="left")
 
-    canvas = _draw_odds_centered(canvas, ctx["odds_map"], center_x=540, y=716, accent_rgb=(18, 22, 32), is_en=ctx["is_en"], card_w=132, card_h=78)
+    canvas = _draw_odds_centered(canvas, ctx["odds_map"], center_x=540, y=696, accent_rgb=(18, 22, 32), is_en=ctx["is_en"], card_w=132, card_h=78)
 
-    # 1 seule accroche courte punchy + CTA blanc contrasté.
-    canvas = _draw_shadow_text(canvas, (540, 846), ctx["headline"], _fit_display_font(ImageDraw.Draw(canvas), ctx["headline"], 920, 38, 24), shadow_offset=(1, 2), anchor="mm")
-    canvas = _draw_cta_centered(canvas, center_x=540, center_y=924, label=ctx["cta"], fill_rgb=(255, 255, 255), text_rgb=accent)
+    # Bloc marketing complet : accroche + argumentaire persuasif + CTA blanc contrasté.
+    canvas = _draw_marketing_cta_block(
+        canvas,
+        center_x=540,
+        headline_y=816,
+        cta_y=928,
+        headline=ctx["headline"],
+        subline=ctx["subline"],
+        cta=ctx["cta"],
+        max_width=880,
+        cta_fill=(255, 255, 255),
+        cta_text=accent,
+    )
     return _draw_footer_bar(canvas, ctx["payments"], ctx["platform_label"], ctx["is_en"])
 
 
@@ -1170,25 +1237,35 @@ def _render_stadium_hero(ctx: dict[str, Any]) -> Image.Image:
     canvas, y_after = _draw_league_header(canvas, ctx["league_badge"], ctx["competition"], center_x=540, top_y=64, badge_size=82)
     canvas = _draw_matchday_title(canvas, ctx["is_live"], ctx["live_score"], ctx["is_en"], center_x=540, center_y=y_after + 56, start_size=92)
 
-    # Blasons XXL 185px + noms centrés dessous.
-    crest_y = 428
+    # Blasons XXL 180px + noms centrés dessous.
+    crest_y = 404
     canvas = _draw_dual_crest_showcase(
         canvas, ctx["badge_a"], ctx["badge_b"], ctx["team_a"], ctx["team_b"],
-        center_y=crest_y, crest_size=185, accent_rgb=accent, vs_style="text", spacing=250,
+        center_y=crest_y, crest_size=180, accent_rgb=accent, vs_style="text", spacing=250,
     )
     if ctx["badge_a"] is not None or ctx["badge_b"] is not None:
         name_font_a = _fit_display_font(ImageDraw.Draw(canvas), _short_team_name(ctx["team_a"], 18), 380, 44, 26)
-        canvas = _draw_shadow_text(canvas, (290, 562), _short_team_name(ctx["team_a"], 18), name_font_a, anchor="mm")
+        canvas = _draw_shadow_text(canvas, (290, 534), _short_team_name(ctx["team_a"], 18), name_font_a, anchor="mm")
         if ctx["team_b"]:
             name_font_b = _fit_display_font(ImageDraw.Draw(canvas), _short_team_name(ctx["team_b"], 18), 380, 44, 26)
-            canvas = _draw_shadow_text(canvas, (790, 562), _short_team_name(ctx["team_b"], 18), name_font_b, anchor="mm")
+            canvas = _draw_shadow_text(canvas, (790, 534), _short_team_name(ctx["team_b"], 18), name_font_b, anchor="mm")
 
     if ctx["kickoff_label"]:
-        canvas = _draw_shadow_text(canvas, (540, 646), ctx["kickoff_label"], _load_font(40, style="display"), fill=(255, 255, 255, 255), shadow_offset=(2, 3), anchor="mm", stroke_width=2)
+        canvas = _draw_shadow_text(canvas, (540, 602), ctx["kickoff_label"], _load_font(38, style="display"), fill=(255, 255, 255, 255), shadow_offset=(2, 3), anchor="mm", stroke_width=2)
 
-    canvas = _draw_odds_centered(canvas, ctx["odds_map"], center_x=540, y=704, accent_rgb=accent, is_en=ctx["is_en"], card_w=136, card_h=80)
-    canvas = _draw_shadow_text(canvas, (540, 840), ctx["headline"], _fit_display_font(ImageDraw.Draw(canvas), ctx["headline"], 920, 38, 24), shadow_offset=(1, 2), anchor="mm")
-    canvas = _draw_cta_centered(canvas, center_x=540, center_y=922, label=ctx["cta"], fill_rgb=accent, text_rgb=(255, 255, 255))
+    canvas = _draw_odds_centered(canvas, ctx["odds_map"], center_x=540, y=654, accent_rgb=accent, is_en=ctx["is_en"], card_w=136, card_h=78)
+    canvas = _draw_marketing_cta_block(
+        canvas,
+        center_x=540,
+        headline_y=800,
+        cta_y=922,
+        headline=ctx["headline"],
+        subline=ctx["subline"],
+        cta=ctx["cta"],
+        max_width=900,
+        cta_fill=accent,
+        cta_text=(255, 255, 255),
+    )
     return _draw_footer_bar(canvas, ctx["payments"], ctx["platform_label"], ctx["is_en"])
 
 
@@ -1240,13 +1317,23 @@ def _render_vertical_split(ctx: dict[str, Any]) -> Image.Image:
             canvas = _draw_chevron_banner(canvas, 34, 524, split_x - 24, 588, _short_team_name(ctx["team_b"], 20), (255, 255, 255, 250), (16, 18, 26, 255), point_side="right")
 
     if ctx["kickoff_label"]:
-        canvas = _draw_shadow_text(canvas, (split_x // 2, 668), ctx["kickoff_label"], _load_font(30, style="display"), anchor="mm")
+        canvas = _draw_shadow_text(canvas, (split_x // 2, 638), ctx["kickoff_label"], _load_font(28, style="display"), anchor="mm")
 
-    canvas = _draw_odds_centered(canvas, ctx["odds_map"], center_x=split_x // 2, y=716, accent_rgb=(16, 18, 26), is_en=ctx["is_en"], card_w=122, card_h=74, gap=12)
+    canvas = _draw_odds_centered(canvas, ctx["odds_map"], center_x=split_x // 2, y=680, accent_rgb=(16, 18, 26), is_en=ctx["is_en"], card_w=122, card_h=72, gap=12)
 
-    # Bas droit/gauche aéré : accroche + CTA blanc contrasté.
-    canvas = _draw_shadow_text(canvas, (split_x // 2, 846), ctx["headline"], _fit_display_font(ImageDraw.Draw(canvas), ctx["headline"], split_x - 60, 32, 22), shadow_offset=(1, 2), anchor="mm")
-    canvas = _draw_cta_centered(canvas, center_x=split_x // 2, center_y=924, label=ctx["cta"], fill_rgb=(255, 255, 255), text_rgb=accent)
+    # Bloc marketing complet dans la colonne marque : accroche + argumentaire + CTA blanc contrasté.
+    canvas = _draw_marketing_cta_block(
+        canvas,
+        center_x=split_x // 2,
+        headline_y=798,
+        cta_y=930,
+        headline=ctx["headline"],
+        subline=ctx["subline"],
+        cta=ctx["cta"],
+        max_width=split_x - 64,
+        cta_fill=(255, 255, 255),
+        cta_text=accent,
+    )
 
     return _draw_footer_bar(canvas, ctx["payments"], ctx["platform_label"], ctx["is_en"])
 
@@ -1279,17 +1366,27 @@ def _render_banner_crest(ctx: dict[str, Any]) -> Image.Image:
     # Blasons XXL face à face juste sous la pointe du fanion.
     canvas = _draw_dual_crest_showcase(
         canvas, ctx["badge_a"], ctx["badge_b"], ctx["team_a"], ctx["team_b"],
-        center_y=556, crest_size=172, accent_rgb=accent, vs_style="text", spacing=255,
+        center_y=548, crest_size=166, accent_rgb=accent, vs_style="text", spacing=255,
     )
 
     if ctx["badge_a"] is not None or ctx["badge_b"] is not None:
-        canvas = _draw_chevron_banner(canvas, 36, 668, 514, 728, _short_team_name(ctx["team_a"], 18), (*accent, 248), (255, 255, 255, 255), point_side="right")
+        canvas = _draw_chevron_banner(canvas, 36, 650, 514, 706, _short_team_name(ctx["team_a"], 18), (*accent, 248), (255, 255, 255, 255), point_side="right")
         if ctx["team_b"]:
-            canvas = _draw_chevron_banner(canvas, 566, 668, 1044, 728, _short_team_name(ctx["team_b"], 18), (*accent, 248), (255, 255, 255, 255), point_side="left")
+            canvas = _draw_chevron_banner(canvas, 566, 650, 1044, 706, _short_team_name(ctx["team_b"], 18), (*accent, 248), (255, 255, 255, 255), point_side="left")
 
-    canvas = _draw_odds_centered(canvas, ctx["odds_map"], center_x=540, y=756, accent_rgb=accent, is_en=ctx["is_en"], card_w=128, card_h=74)
-    canvas = _draw_shadow_text(canvas, (540, 864), ctx["headline"], _fit_display_font(ImageDraw.Draw(canvas), ctx["headline"], 920, 34, 22), shadow_offset=(1, 2), anchor="mm")
-    canvas = _draw_cta_centered(canvas, center_x=540, center_y=934, label=ctx["cta"], fill_rgb=(255, 255, 255), text_rgb=accent)
+    canvas = _draw_odds_centered(canvas, ctx["odds_map"], center_x=540, y=732, accent_rgb=accent, is_en=ctx["is_en"], card_w=128, card_h=72)
+    canvas = _draw_marketing_cta_block(
+        canvas,
+        center_x=540,
+        headline_y=838,
+        cta_y=944,
+        headline=ctx["headline"],
+        subline=ctx["subline"],
+        cta=ctx["cta"],
+        max_width=900,
+        cta_fill=(255, 255, 255),
+        cta_text=accent,
+    )
     return _draw_footer_bar(canvas, ctx["payments"], ctx["platform_label"], ctx["is_en"])
 
 
@@ -1311,11 +1408,11 @@ def _render_gameweek_slate(ctx: dict[str, Any]) -> Image.Image:
     ImageDraw.Draw(canvas).text((540, 122), comp_sub, font=_load_font(20, style="bold"), fill=(*accent, 255), anchor="mm")
 
     if ctx["league_badge"] is not None:
-        canvas = _paste_image_centered(canvas, ctx["league_badge"], center_x=540, center_y=204, max_size=76)
+        canvas = _paste_image_centered(canvas, ctx["league_badge"], center_x=540, center_y=194, max_size=70)
 
     # Jusqu'à 3 lignes de matchs empilées.
     slate_matches = ctx["slate_matches"][:3]
-    row_y_positions = [268, 456, 644]
+    row_y_positions = [242, 412, 582]
     for idx, entry in enumerate(slate_matches):
         ry = row_y_positions[idx]
         ta = _short_team_name(entry["team_a"], 15)
@@ -1325,28 +1422,38 @@ def _render_gameweek_slate(ctx: dict[str, Any]) -> Image.Image:
         odds = entry.get("odds") or {}
 
         # Deux rubans opposés (couleur marque à gauche, blanc pur à droite).
-        canvas = _draw_chevron_banner(canvas, 38, ry + 14, 502, ry + 96, "", (*accent, 240), (255, 255, 255, 255), point_side="right", tip_depth=26)
-        canvas = _draw_chevron_banner(canvas, 578, ry + 14, 1042, ry + 96, "", (255, 255, 255, 246), (18, 22, 32, 255), point_side="left", tip_depth=26)
+        canvas = _draw_chevron_banner(canvas, 38, ry + 12, 502, ry + 90, "", (*accent, 240), (255, 255, 255, 255), point_side="right", tip_depth=26)
+        canvas = _draw_chevron_banner(canvas, 578, ry + 12, 1042, ry + 90, "", (255, 255, 255, 246), (18, 22, 32, 255), point_side="left", tip_depth=26)
 
         if ba is not None:
-            canvas = _paste_image_centered(canvas, ba, center_x=108, center_y=ry + 55, max_size=76)
-            ImageDraw.Draw(canvas).text((314, ry + 55), ta, font=_fit_display_font(ImageDraw.Draw(canvas), ta, 280, 32, 18), fill=(255, 255, 255, 255), anchor="mm")
+            canvas = _paste_image_centered(canvas, ba, center_x=108, center_y=ry + 51, max_size=72)
+            ImageDraw.Draw(canvas).text((314, ry + 51), ta, font=_fit_display_font(ImageDraw.Draw(canvas), ta, 280, 32, 18), fill=(255, 255, 255, 255), anchor="mm")
         else:
-            ImageDraw.Draw(canvas).text((262, ry + 55), ta, font=_fit_display_font(ImageDraw.Draw(canvas), ta, 360, 32, 18), fill=(255, 255, 255, 255), anchor="mm")
+            ImageDraw.Draw(canvas).text((262, ry + 51), ta, font=_fit_display_font(ImageDraw.Draw(canvas), ta, 360, 32, 18), fill=(255, 255, 255, 255), anchor="mm")
 
-        canvas = _draw_vs_emblem(canvas, 540, ry + 55, style="circle", accent_rgb=accent, radius=30)
+        canvas = _draw_vs_emblem(canvas, 540, ry + 51, style="circle", accent_rgb=accent, radius=28)
 
         if bb is not None:
-            canvas = _paste_image_centered(canvas, bb, center_x=972, center_y=ry + 55, max_size=76)
-            ImageDraw.Draw(canvas).text((766, ry + 55), tb, font=_fit_display_font(ImageDraw.Draw(canvas), tb, 280, 32, 18), fill=(18, 22, 32, 255), anchor="mm")
+            canvas = _paste_image_centered(canvas, bb, center_x=972, center_y=ry + 51, max_size=72)
+            ImageDraw.Draw(canvas).text((766, ry + 51), tb, font=_fit_display_font(ImageDraw.Draw(canvas), tb, 280, 32, 18), fill=(18, 22, 32, 255), anchor="mm")
         else:
-            ImageDraw.Draw(canvas).text((818, ry + 55), tb, font=_fit_display_font(ImageDraw.Draw(canvas), tb, 360, 32, 18), fill=(18, 22, 32, 255), anchor="mm")
+            ImageDraw.Draw(canvas).text((818, ry + 51), tb, font=_fit_display_font(ImageDraw.Draw(canvas), tb, 360, 32, 18), fill=(18, 22, 32, 255), anchor="mm")
 
         # Ligne compacte de cotes sous chaque rencontre.
-        canvas = _draw_odds_centered(canvas, odds, center_x=540, y=ry + 106, accent_rgb=accent, is_en=ctx["is_en"], card_w=108, card_h=56, gap=12)
+        canvas = _draw_odds_centered(canvas, odds, center_x=540, y=ry + 100, accent_rgb=accent, is_en=ctx["is_en"], card_w=108, card_h=50, gap=12)
 
-    canvas = _draw_shadow_text(canvas, (540, 854), ctx["headline"], _fit_display_font(ImageDraw.Draw(canvas), ctx["headline"], 920, 34, 22), shadow_offset=(1, 2), anchor="mm")
-    canvas = _draw_cta_centered(canvas, center_x=540, center_y=926, label=ctx["cta"], fill_rgb=accent, text_rgb=(255, 255, 255))
+    canvas = _draw_marketing_cta_block(
+        canvas,
+        center_x=540,
+        headline_y=794,
+        cta_y=926,
+        headline=ctx["headline"],
+        subline=ctx["subline"],
+        cta=ctx["cta"],
+        max_width=900,
+        cta_fill=accent,
+        cta_text=(255, 255, 255),
+    )
     return _draw_footer_bar(canvas, ctx["payments"], ctx["platform_label"], ctx["is_en"])
 
 
@@ -1452,7 +1559,7 @@ def export_campaign_poster(
             slate_matches.append({"team_a": ta, "team_b": tb, "badge_a": ba, "badge_b": bb, "odds": m.get("odds") or {}})
 
     base_bg = photo_bg if photo_bg is not None else _draw_vibrant_studio_backdrop(bg_start, bg_end, accent_rgb)
-    headline, _subline, cta = _resolve_b2c_poster_copy(
+    headline, subline, cta = _resolve_b2c_poster_copy(
         brief=brief,
         theme_name=theme_name,
         competition=competition,
@@ -1461,10 +1568,13 @@ def export_campaign_poster(
         is_live=is_live,
         is_en=is_en,
     )
-    # Si le marketeur saisit explicitement une promo, elle devient la ligne punchy vedette.
+    # Si le marketeur saisit explicitement une promo, elle est mise en avant en subline
+    # complète sous une accroche courte punchy avec un CTA orienté offre.
     clean_promo = (promo_note or "").strip()
     if clean_promo and not _contains_forbidden_crm_jargon(clean_promo):
-        headline = clean_promo.upper()[:64]
+        headline = "SPECIAL MATCHDAY OFFER!" if is_en else "OFFRE SPÉCIALE DU JOUR !"
+        subline = clean_promo
+        cta = "CLAIM OFFER" if is_en else "PROFITER DE L'OFFRE"
 
     raw_payments = brand_meta.get("payment_methods")
     payments = [str(p) for p in raw_payments] if isinstance(raw_payments, list) and raw_payments else list(brief.local_payment_integration[:4])
@@ -1482,6 +1592,7 @@ def export_campaign_poster(
         "league_badge": league_badge,
         "odds_map": odds_map,
         "headline": headline,
+        "subline": subline,
         "cta": cta,
         "accent_rgb": accent_rgb,
         "is_live": is_live,
