@@ -63,9 +63,9 @@ class Settings(BaseModel):
 
     # Paramètres Google Gemini pour l'IA Stratège (/campaigns).
     gemini_api_key: str = os.getenv("GEMINI_API_KEY", "").strip()
-    gemini_dev_model: str = os.getenv("GEMINI_DEV_MODEL", "gemini-2.5-flash").strip()
+    gemini_dev_model: str = os.getenv("GEMINI_DEV_MODEL", "gemini-3.5-flash-lite").strip()
     gemini_prod_models: list[str] = _split_csv_env_list(
-        os.getenv("GEMINI_PROD_MODELS", "gemini-2.5-flash,gemini-2.5-flash-lite")
+        os.getenv("GEMINI_PROD_MODELS", "gemini-3.5-flash-lite,gemini-3.5-flash")
     )
     # Temps maximal d'attente pour un appel Gemini (25 000 ms = 25 secondes).
     gemini_timeout_ms: int = int(os.getenv("GEMINI_TIMEOUT_MS", "25000") or "25000")
