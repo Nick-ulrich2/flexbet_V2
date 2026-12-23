@@ -98,6 +98,11 @@ export default function CampaignsPage() {
   const [copiedSms, setCopiedSms] = useState<boolean>(false);
   const [downloadingKind, setDownloadingKind] = useState<"pdf" | "excel" | "poster" | null>(null);
   const [posterPreviewUrl, setPosterPreviewUrl] = useState<string | null>(null);
+  const [posterDims, setPosterDims] = useState<{
+    url: string;
+    w: number;
+    h: number;
+  } | null>(null);
 
   // Formulaire "+ Nouvelle campagne"
   const [targetPersona, setTargetPersona] = useState<string>("ALL");
@@ -831,7 +836,9 @@ export default function CampaignsPage() {
                         </h3>
                       </div>
                       <span className="rounded-full bg-slate-100 px-2.5 py-0.5 text-[11px] font-semibold text-slate-600">
-                        1080 × 1080 · PNG
+                        {posterDims && posterDims.url === posterPreviewUrl
+                          ? `${posterDims.w} × ${posterDims.h} · PNG`
+                          : "PNG · HD"}
                       </span>
                     </div>
                     <div className="flex justify-center overflow-hidden rounded-xl border border-slate-200 bg-slate-950 p-3 sm:p-5">
@@ -839,6 +846,13 @@ export default function CampaignsPage() {
                       <img
                         src={posterPreviewUrl}
                         alt={selected.brief.brief_title}
+                        onLoad={(e) =>
+                          setPosterDims({
+                            url: posterPreviewUrl,
+                            w: e.currentTarget.naturalWidth,
+                            h: e.currentTarget.naturalHeight,
+                          })
+                        }
                         className="max-h-[580px] w-auto max-w-full rounded-lg object-contain shadow-lg"
                       />
                     </div>

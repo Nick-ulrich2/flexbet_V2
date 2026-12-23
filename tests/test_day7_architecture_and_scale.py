@@ -688,8 +688,11 @@ class TestDay7ArchitectureAndScale(unittest.TestCase):
             }
             self.assertGreaterEqual(len(copies), 2)
 
-            # Vérifie que les 5 layouts carrés 1080x1080 produisent 5 flyers distincts.
+            # Vérifie que les 5 layouts multi-formats produisent 5 flyers distincts aux bonnes dimensions.
+            from app.ai.poster_exporter import LAYOUT_DIMENSIONS
+
             rendered = []
+            observed_sizes = set()
             for lay in ("diagonal_clash", "stadium_hero", "vertical_split", "banner_crest", "gameweek_slate"):
                 lp = export_campaign_poster(
                     brief=dirty_brief,
@@ -714,10 +717,16 @@ class TestDay7ArchitectureAndScale(unittest.TestCase):
                     layout_override=lay,
                 )
                 with Image.open(lp) as im_check:
-                    self.assertEqual(im_check.size, (1080, 1080))
+                    self.assertEqual(im_check.size, LAYOUT_DIMENSIONS[lay])
+                    observed_sizes.add(im_check.size)
                 rendered.append(lp.read_bytes())
                 self.assertTrue(rendered[-1].startswith(b"\x89PNG"))
             self.assertEqual(len(set(rendered)), 5)
+            # Doit inclure au moins un carré, un paysage et un portrait.
+            self.assertIn((1080, 1080), observed_sizes)
+            self.assertIn((1280, 720), observed_sizes)
+            self.assertIn((1200, 750), observed_sizes)
+            self.assertIn((1080, 1350), observed_sizes)
 
             # Vérifie que 2 appels successifs Unsplash sur le MÊME match écartent le photo_id déjà utilisé.
             buf2 = io.BytesIO()

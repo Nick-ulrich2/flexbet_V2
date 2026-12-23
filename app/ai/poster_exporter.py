@@ -1,22 +1,23 @@
-"""Générateur d'affiches publicitaires B2C carrées (PNG 1080x1080) — 5 templates dynamiques.
+"""Générateur d'affiches publicitaires B2C multi-formats et multi-styles (PNG HD).
 
 CONTEXTE DANS LE PROJET :
 - Qui appelle ce fichier ? `app/services/strategy_service.py` lors de la création
-  d'une campagne (`POST /api/v1/workspace/{slug}/campaigns/generate`).
-- Ce qu'il produit : un vrai flyer sportif carré (`1080x1080` PNG, idéal pour
-  WhatsApp, Instagram, Facebook, e-mail et l'aperçu Kora) :
-  - **5 mises en page en rotation** inspirées de vrais flyers Match Day :
-    1. `diagonal_clash` (bande diagonale + gros MATCH DAY + blasons 165px + VS hexagonal + chevrons),
-    2. `stadium_hero` (stade plein cadre + blasons 180px face à face + date/heure XXL),
-    3. `vertical_split` (split vertical couleur marque / photo + MATCH DAY géant + chevrons),
-    4. `banner_crest` (fanion en pointe en haut avec logo ligue & horaire + blasons 165px + chevrons),
-    5. `gameweek_slate` (affiche multi-matchs empilant jusqu'à 3 rencontres phares avec blasons).
-  - **Photos Unsplash lumineuses** (cache `v3_`, filtre sémantique anti-hors-sujet, retries DNS,
-    registre anti-répétition `_recent_ids.json`, couverture des 58 compétitions de la base).
-  - **Blasons PNG transparents** des équipes (`searchteams.php`) et logo officiel de la compétition
-    (`lookupleague.php`) via TheSportsDB avec cache disque et repli propre sans blason (Boxe/MMA).
-  - **Accroche punchy + texte marketing CTA persuasif + bouton d'action** + cotes officielles + paiements locaux +
-    nom commercial de la **plateforme de paris** (jamais `play.kora.ai`) + pictogramme rond `-18`.
+  d'une campagne (`POST /api/v1/workspace/{slug}/campaigns/generate`) ainsi que
+  l'agent autonome V3.
+- Ce qu'il produit : de vrais flyers sportifs variés — jamais figés dans le même
+  gabarit, la même forme ou la même couleur :
+  1. `diagonal_clash`  (1080×1080 — Carré 1:1)        : bande diagonale + pastilles arrondies + `MATCH DAY`.
+  2. `stadium_hero`    (1280×720  — Paysage 16:9)     : stade plein cadre + mise en page 2 colonnes verre fumé.
+  3. `vertical_split`  (1200×750  — Éditorial 16:10)  : panneau gauche blanc pur lumineux + photo brute à droite.
+  4. `banner_crest`    (1080×1350 — Portrait 4:5)     : fanion en pointe + grand stade + panneau de score arrondi.
+  5. `gameweek_slate`  (1080×1350 — Portrait 4:5)     : tableau multi-matchs moderne (3 cartes verre fumé).
+- **Rotation des palettes de couleurs** (crimson marque, bleu cobalt, vert pelouse,
+  bleu nuit/or, ambre sportif) sans répéter ni le format ni la couleur précédente.
+- **Zéro faux logo** : si TheSportsDB n'a pas le vrai blason d'équipe ou le logo
+  officiel de la ligue, la zone reste propre en typographie pure (jamais inventée).
+- **Bloc marketing complet** sur tous les formats : accroche punchy + argumentaire
+  persuasif (`subline`) + bouton CTA centré + paiements locaux + nom commercial de
+  la plateforme + pictogramme rond `-18`.
 """
 
 from __future__ import annotations
@@ -28,7 +29,6 @@ import math
 import re
 import secrets
 import time
-import zlib
 from datetime import datetime
 from pathlib import Path
 from typing import Any, Literal
@@ -42,6 +42,7 @@ from app.core.config import PROJECT_ROOT, Settings, get_settings
 
 logger = logging.getLogger(__name__)
 
+# Valeurs par défaut rétrocompatibles (le format réel dépend du layout tiré).
 POSTER_WIDTH = 1080
 POSTER_HEIGHT = 1080
 DEFAULT_UNSPLASH_CACHE_DIR = PROJECT_ROOT / "data" / "cache" / "unsplash"
@@ -53,6 +54,15 @@ PosterLayout = Literal[
     "banner_crest",
     "gameweek_slate",
 ]
+
+LAYOUT_DIMENSIONS: dict[PosterLayout, tuple[int, int]] = {
+    "diagonal_clash": (1080, 1080),  # Carré 1:1
+    "stadium_hero": (1280, 720),     # Paysage 16:9
+    "vertical_split": (1200, 750),   # Éditorial 16:10 lumineux
+    "banner_crest": (1080, 1350),    # Portrait 4:5
+    "gameweek_slate": (1080, 1350),  # Portrait 4:5 multi-matchs
+}
+
 _SINGLE_MATCH_LAYOUTS: tuple[PosterLayout, ...] = (
     "diagonal_clash",
     "stadium_hero",
@@ -68,10 +78,19 @@ _LEGACY_LAYOUT_ALIASES: dict[str, PosterLayout] = {
     "live_electric": "diagonal_clash",
 }
 
+_PALETTE_NAMES: tuple[str, ...] = (
+    "brand_crimson",
+    "royal_cobalt",
+    "pitch_emerald",
+    "midnight_gold",
+    "sports_amber",
+)
+
 _RECENT_IDS_FILE = "_recent_ids.json"
 _MAX_RECENT_IDS = 30
 _MAX_CACHED_IMAGES = 150
 _LAST_LAYOUT_USED: str | None = None
+_LAST_PALETTE_USED: str | None = None
 
 # Requêtes Unsplash courtes (2-3 mots, zéro mot "college") couvrant tous les sports.
 _UNSPLASH_QUERY_POOLS: dict[str, list[str]] = {
@@ -280,7 +299,7 @@ def _detect_visual_theme(
     target_segment: str,
     brand_rgb: tuple[int, int, int],
 ) -> tuple[str, tuple[int, int, int], tuple[int, int, int], tuple[int, int, int]]:
-    """Détermine le thème visuel et une palette lumineuse couvrant 100% des 58 compétitions."""
+    """Détermine le thème sportif (photo Unsplash & filtrage) couvrant les 58 compétitions."""
     comp_low = (competition or "").lower()
     seg_low = (target_segment or "").lower()
 
@@ -309,14 +328,86 @@ def _detect_visual_theme(
     return "football", (14, 62, 112), (22, 118, 66), brand_rgb
 
 
+def _resolve_palette(
+    brand_rgb: tuple[int, int, int],
+    theme_name: str,
+    palette_override: str | None = None,
+) -> tuple[str, dict[str, tuple[int, int, int]]]:
+    """Choisit une palette harmonieuse et vibrante sans répéter la précédente."""
+    global _LAST_PALETTE_USED
+
+    palettes: dict[str, dict[str, tuple[int, int, int]]] = {
+        "brand_crimson": {
+            "primary": brand_rgb,
+            "secondary": (18, 22, 34),
+            "highlight": (244, 63, 94),
+            "cta_fill": (255, 255, 255),
+            "cta_text": brand_rgb,
+            "bg_start": (108, 14, 42),
+            "bg_end": (24, 24, 38),
+        },
+        "royal_cobalt": {
+            "primary": (20, 70, 200),
+            "secondary": (14, 24, 54),
+            "highlight": (245, 183, 0),
+            "cta_fill": (245, 183, 0),
+            "cta_text": (14, 24, 54),
+            "bg_start": (14, 48, 138),
+            "bg_end": (18, 22, 46),
+        },
+        "pitch_emerald": {
+            "primary": (11, 122, 75),
+            "secondary": (12, 38, 28),
+            "highlight": (234, 179, 8),
+            "cta_fill": (234, 179, 8),
+            "cta_text": (12, 38, 28),
+            "bg_start": (10, 86, 56),
+            "bg_end": (14, 34, 30),
+        },
+        "midnight_gold": {
+            "primary": (22, 34, 56),
+            "secondary": (15, 23, 42),
+            "highlight": (217, 155, 38),
+            "cta_fill": (217, 155, 38),
+            "cta_text": (15, 23, 42),
+            "bg_start": (22, 34, 64),
+            "bg_end": (66, 48, 18),
+        },
+        "sports_amber": {
+            "primary": (217, 72, 15),
+            "secondary": (18, 24, 38),
+            "highlight": (251, 191, 36),
+            "cta_fill": (255, 255, 255),
+            "cta_text": (186, 52, 8),
+            "bg_start": (146, 48, 12),
+            "bg_end": (24, 28, 42),
+        },
+    }
+
+    if palette_override and palette_override in palettes:
+        _LAST_PALETTE_USED = palette_override
+        return palette_override, palettes[palette_override]
+
+    if theme_name == "vip":
+        candidates = ["midnight_gold", "royal_cobalt"]
+    elif theme_name == "casino":
+        candidates = ["midnight_gold", "sports_amber", "brand_crimson"]
+    else:
+        candidates = list(_PALETTE_NAMES)
+
+    non_repeating = [name for name in candidates if name != _LAST_PALETTE_USED] or candidates
+    chosen = secrets.choice(non_repeating)
+    _LAST_PALETTE_USED = chosen
+    return chosen, palettes[chosen]
+
+
 def _choose_layout(
-    fixture_title: str,
     theme_name: str,
     is_live: bool,
     multi_match_count: int = 1,
     layout_override: str | None = None,
 ) -> PosterLayout:
-    """Alterne dynamiquement entre les 5 layouts carrés sans répéter le précédent."""
+    """Alterne dynamiquement entre les 5 formats/layouts sans répéter le précédent."""
     global _LAST_LAYOUT_USED
     if layout_override:
         resolved = _LEGACY_LAYOUT_ALIASES.get(layout_override, layout_override)
@@ -342,7 +433,7 @@ def _composite_shapes(canvas: Image.Image, draw_fn) -> Image.Image:
 
 def _boost_photo_vibrancy(img: Image.Image) -> Image.Image:
     brightened = ImageEnhance.Brightness(img).enhance(1.06)
-    saturated = ImageEnhance.Color(brightened).enhance(1.22)
+    saturated = ImageEnhance.Color(brightened).enhance(1.20)
     return ImageEnhance.Contrast(saturated).enhance(1.08)
 
 
@@ -364,7 +455,9 @@ def _record_recent_photo_id(cache_dir: Path, photo_id: str) -> None:
         cache_dir.mkdir(parents=True, exist_ok=True)
         recent = [x for x in _load_recent_photo_ids(cache_dir) if x != photo_id]
         recent.append(photo_id)
-        (cache_dir / _RECENT_IDS_FILE).write_text(json.dumps(recent[-_MAX_RECENT_IDS:], ensure_ascii=False), encoding="utf-8")
+        (cache_dir / _RECENT_IDS_FILE).write_text(
+            json.dumps(recent[-_MAX_RECENT_IDS:], ensure_ascii=False), encoding="utf-8"
+        )
     except OSError:
         pass
 
@@ -406,11 +499,15 @@ def _fetch_unsplash_backdrop(
     fixture_title: str,
     settings: Settings,
     cache_dir: Path | None = None,
+    target_size: tuple[int, int] = (POSTER_WIDTH, POSTER_HEIGHT),
 ) -> Image.Image | None:
-    """Récupère une photo sportive pertinente via Unsplash (cache `v3_`, filtre sémantique et retries DNS)."""
+    """Récupère une photo sportive pertinente via Unsplash adaptée à `target_size`."""
     resolved_cache = cache_dir or DEFAULT_UNSPLASH_CACHE_DIR
     access_key = (settings.unsplash_access_key or "").strip()
     query_pool = list(_UNSPLASH_QUERY_POOLS.get(theme_name, [f"{competition} match".strip(), "sports stadium"]))
+
+    tw, th = target_size
+    orientation = "landscape" if tw > th else ("portrait" if th > tw else "squarish")
 
     def _pick_local_cached() -> Image.Image | None:
         if not resolved_cache.exists():
@@ -432,7 +529,7 @@ def _fetch_unsplash_backdrop(
             chosen_id = re.sub(r"^(?:v[23]_)?", "", chosen.stem).removeprefix(f"{theme_name}_")
             _record_recent_photo_id(resolved_cache, chosen_id)
             with Image.open(chosen) as img:
-                fitted = ImageOps.fit(img.convert("RGB"), (POSTER_WIDTH, POSTER_HEIGHT), Image.Resampling.LANCZOS)
+                fitted = ImageOps.fit(img.convert("RGB"), target_size, Image.Resampling.LANCZOS)
                 return _boost_photo_vibrancy(fitted)
         except OSError:
             return None
@@ -468,7 +565,7 @@ def _fetch_unsplash_backdrop(
                 page = 1 + secrets.randbelow(3)
                 params: dict[str, Any] = {
                     "query": query,
-                    "orientation": "squarish",
+                    "orientation": orientation,
                     "per_page": 30,
                     "page": page,
                     "order_by": "relevant",
@@ -505,7 +602,7 @@ def _fetch_unsplash_backdrop(
             if cached_path.exists() and cached_path.stat().st_size > 1000:
                 _record_recent_photo_id(resolved_cache, photo_id)
                 with Image.open(cached_path) as img:
-                    fitted = ImageOps.fit(img.convert("RGB"), (POSTER_WIDTH, POSTER_HEIGHT), Image.Resampling.LANCZOS)
+                    fitted = ImageOps.fit(img.convert("RGB"), target_size, Image.Resampling.LANCZOS)
                     return _boost_photo_vibrancy(fitted)
 
             photo_url = str((item.get("urls") or {}).get("regular") or "").strip()
@@ -515,7 +612,7 @@ def _fetch_unsplash_backdrop(
             if img_resp is None or img_resp.status_code != 200 or not img_resp.content:
                 return _pick_local_cached()
             with Image.open(io.BytesIO(img_resp.content)) as loaded:
-                fitted = ImageOps.fit(loaded.convert("RGB"), (POSTER_WIDTH, POSTER_HEIGHT), Image.Resampling.LANCZOS)
+                fitted = ImageOps.fit(loaded.convert("RGB"), target_size, Image.Resampling.LANCZOS)
             fitted.save(cached_path, "JPEG", quality=88, optimize=True)
             _record_recent_photo_id(resolved_cache, photo_id)
             _prune_unsplash_cache(resolved_cache)
@@ -529,26 +626,32 @@ def _draw_vibrant_studio_backdrop(
     bg_start: tuple[int, int, int],
     bg_end: tuple[int, int, int],
     accent_rgb: tuple[int, int, int],
+    size: tuple[int, int] = (POSTER_WIDTH, POSTER_HEIGHT),
 ) -> Image.Image:
-    grad_row = Image.new("RGB", (POSTER_WIDTH, 1))
+    w, h = size
+    grad_row = Image.new("RGB", (w, 1))
     px = grad_row.load()
-    for x in range(POSTER_WIDTH):
-        ratio = x / float(POSTER_WIDTH - 1)
+    for x in range(w):
+        ratio = x / float(max(1, w - 1))
         px[x, 0] = (
             int(bg_start[0] + (bg_end[0] - bg_start[0]) * ratio),
             int(bg_start[1] + (bg_end[1] - bg_start[1]) * ratio),
             int(bg_start[2] + (bg_end[2] - bg_start[2]) * ratio),
         )
-    base = grad_row.resize((POSTER_WIDTH, POSTER_HEIGHT), Image.Resampling.BILINEAR).convert("RGBA")
+    base = grad_row.resize((w, h), Image.Resampling.BILINEAR).convert("RGBA")
 
     def _draw_light(gd: ImageDraw.ImageDraw) -> None:
-        for radius in range(560, 40, -32):
-            alpha = int(max(2, (1.0 - radius / 580.0) * 24))
+        max_r = int(max(w, h) * 0.5)
+        for radius in range(max_r, 40, -34):
+            alpha = int(max(2, (1.0 - radius / float(max_r + 20)) * 22))
             gd.ellipse(
-                [POSTER_WIDTH // 2 - radius, 260 - radius, POSTER_WIDTH // 2 + radius, 260 + radius],
+                [w // 2 - radius, int(h * 0.25) - radius, w // 2 + radius, int(h * 0.25) + radius],
                 fill=(255, 255, 255, alpha),
             )
-        gd.polygon([(640, 0), (880, 0), (420, POSTER_HEIGHT), (180, POSTER_HEIGHT)], fill=(*accent_rgb, 48))
+        gd.polygon(
+            [(int(w * 0.58), 0), (int(w * 0.82), 0), (int(w * 0.42), h), (int(w * 0.18), h)],
+            fill=(*accent_rgb, 44),
+        )
 
     return _composite_shapes(base, _draw_light)
 
@@ -633,6 +736,7 @@ def _short_team_name(name: str, max_len: int = 18) -> str:
     replacements = {
         "MANCHESTER UNITED": "MAN. UNITED",
         "MANCHESTER CITY": "MAN. CITY",
+        "NEWCASTLE UNITED": "NEWCASTLE UTD",
         "JACKSONVILLE STATE": "JACKSONVILLE ST.",
         "LOUISIANA RAGIN": "LA. RAGIN",
         "SOUTH CAROLINA": "S. CAROLINA",
@@ -644,7 +748,7 @@ def _short_team_name(name: str, max_len: int = 18) -> str:
     return clean if len(clean) <= max_len else clean[: max_len - 1].rstrip() + "."
 
 
-def _wrap_text(draw: ImageDraw.ImageDraw, text: str, font: ImageFont.ImageFont, max_width: int, max_lines: int = 1) -> list[str]:
+def _wrap_text(draw: ImageDraw.ImageDraw, text: str, font: ImageFont.ImageFont, max_width: int, max_lines: int = 2) -> list[str]:
     words = (text or "").split()
     if not words:
         return []
@@ -677,7 +781,7 @@ def _fit_display_font(
     text: str,
     max_width: int,
     start_size: int = 84,
-    min_size: int = 28,
+    min_size: int = 24,
 ) -> ImageFont.FreeTypeFont | ImageFont.ImageFont:
     for size in range(start_size, min_size - 1, -3):
         font = _load_font(size, style="display")
@@ -704,7 +808,7 @@ def _draw_shadow_text(
     kwargs: dict[str, Any] = {}
     if anchor:
         kwargs["anchor"] = anchor
-    sd.text((sx, sy), text, font=font, fill=(0, 0, 0, 195), **kwargs)
+    sd.text((sx, sy), text, font=font, fill=(0, 0, 0, 190), **kwargs)
     shadow_layer = shadow_layer.filter(ImageFilter.GaussianBlur(radius=4.0))
     out = Image.alpha_composite(canvas, shadow_layer)
     if stroke_width > 0:
@@ -733,32 +837,36 @@ def _paste_logo_transparent(
     y: int = 30,
     max_w: int = 138,
     max_h: int = 38,
+    variant: Literal["light", "dark"] = "light",
 ) -> Image.Image:
-    kora_light = PROJECT_ROOT / "assets" / "brands" / "kora_light.png"
+    kora_preferred = (
+        PROJECT_ROOT / "assets" / "brands" / ("kora_pdf.png" if variant == "dark" else "kora_light.png")
+    )
     candidate: Path | None = None
     if logo_path_str:
         raw_p = Path(logo_path_str)
         resolved_p = raw_p if raw_p.is_absolute() else (PROJECT_ROOT / raw_p)
-        if resolved_p.name.lower() in ("kora.png", "kora_pdf.png") and kora_light.exists():
-            candidate = kora_light
+        if resolved_p.name.lower() in ("kora.png", "kora_pdf.png", "kora_light.png") and kora_preferred.exists():
+            candidate = kora_preferred
         elif resolved_p.exists() and resolved_p.is_file():
             candidate = resolved_p
-    if candidate is None and kora_light.exists():
-        candidate = kora_light
+    if candidate is None and kora_preferred.exists():
+        candidate = kora_preferred
     if candidate is None:
         return canvas
     try:
         logo = Image.open(candidate).convert("RGBA")
-        if candidate != kora_light:
+        if candidate != kora_preferred:
             logo = _strip_white_background_to_alpha(logo)
         logo.thumbnail((max_w, max_h), Image.Resampling.LANCZOS)
-        alpha_mask = logo.split()[-1]
-        shadow = Image.new("RGBA", logo.size, (0, 0, 0, 0))
-        shadow.putalpha(alpha_mask)
-        shadow_layer = Image.new("RGBA", canvas.size, (0, 0, 0, 0))
-        shadow_layer.paste((0, 0, 0, 145), (x + 2, y + 3), shadow)
-        shadow_layer = shadow_layer.filter(ImageFilter.GaussianBlur(radius=3.0))
-        canvas = Image.alpha_composite(canvas, shadow_layer)
+        if variant == "light":
+            alpha_mask = logo.split()[-1]
+            shadow = Image.new("RGBA", logo.size, (0, 0, 0, 0))
+            shadow.putalpha(alpha_mask)
+            shadow_layer = Image.new("RGBA", canvas.size, (0, 0, 0, 0))
+            shadow_layer.paste((0, 0, 0, 140), (x + 2, y + 3), shadow)
+            shadow_layer = shadow_layer.filter(ImageFilter.GaussianBlur(radius=3.0))
+            canvas = Image.alpha_composite(canvas, shadow_layer)
         canvas.alpha_composite(logo, (x, y))
     except Exception as exc:
         logger.debug("Logo transparent ignoré (%s) : %s", candidate, exc)
@@ -771,9 +879,9 @@ def _paste_image_centered(
     center_x: int,
     center_y: int,
     max_size: int = 165,
-    shadow_alpha: int = 165,
+    shadow_alpha: int = 160,
 ) -> Image.Image:
-    """Incruste un blason d'équipe ou de ligue transparent avec ombre douce."""
+    """Incruste un vrai blason PNG transparent (jamais inventé) avec ombre douce."""
     if img is None:
         return canvas
     try:
@@ -804,14 +912,23 @@ def _draw_league_header(
     badge_size: int = 72,
     text_color: tuple[int, int, int, int] = (255, 255, 255, 255),
 ) -> tuple[Image.Image, int]:
-    """Affiche le logo officiel de la compétition centré + son nom. Retourne `(canvas, bottom_y)`."""
+    """Affiche le vrai logo de compétition s'il existe, sinon uniquement le texte propre."""
     y_cur = top_y
     if league_badge is not None:
-        canvas = _paste_image_centered(canvas, league_badge, center_x=center_x, center_y=y_cur + badge_size // 2, max_size=badge_size, shadow_alpha=120)
-        y_cur += badge_size + 10
+        canvas = _paste_image_centered(
+            canvas,
+            league_badge,
+            center_x=center_x,
+            center_y=y_cur + badge_size // 2,
+            max_size=badge_size,
+            shadow_alpha=120,
+        )
+        y_cur += badge_size + 12
     comp_font = _load_font(22, style="bold")
     comp_txt = (competition or "SPORT").upper()[:32]
-    canvas = _draw_shadow_text(canvas, (center_x, y_cur + 12), comp_txt, comp_font, fill=text_color, shadow_offset=(1, 2), anchor="mm")
+    canvas = _draw_shadow_text(
+        canvas, (center_x, y_cur + 12), comp_txt, comp_font, fill=text_color, shadow_offset=(1, 2), anchor="mm"
+    )
     return canvas, y_cur + 30
 
 
@@ -822,7 +939,7 @@ def _draw_matchday_title(
     is_en: bool,
     center_x: int,
     center_y: int,
-    max_width: int = 940,
+    max_width: int = 920,
     start_size: int = 112,
     fill: tuple[int, int, int, int] = (255, 255, 255, 255),
     stroke_color: tuple[int, int, int, int] = (14, 14, 18, 210),
@@ -835,7 +952,7 @@ def _draw_matchday_title(
         title_txt = f"LIVE NOW{score}" if is_en else f"EN DIRECT{score}"
     else:
         title_txt = "MATCH DAY" if is_en else "JOUR DE MATCH"
-    font = _fit_display_font(ImageDraw.Draw(canvas), title_txt, max_width=max_width, start_size=start_size, min_size=52)
+    font = _fit_display_font(ImageDraw.Draw(canvas), title_txt, max_width=max_width, start_size=start_size, min_size=48)
     return _draw_shadow_text(
         canvas,
         (center_x, center_y),
@@ -855,9 +972,8 @@ def _draw_vs_emblem(
     center_y: int,
     style: Literal["hex", "circle", "text"],
     accent_rgb: tuple[int, int, int],
-    radius: int = 44,
+    radius: int = 40,
 ) -> Image.Image:
-    """Dessine un emblème `VS` stylisé (hexagone, cercle ou typographie inclinée)."""
     if style == "hex":
         pts = [
             (center_x + radius * math.cos(math.radians(60 * i - 30)), center_y + radius * math.sin(math.radians(60 * i - 30)))
@@ -870,54 +986,19 @@ def _draw_vs_emblem(
                 d.polygon(pts, fill=(*accent_rgb, 245), outline=(255, 255, 255, 255), width=4),
             ),
         )
-        ImageDraw.Draw(canvas).text((center_x, center_y), "VS", font=_load_font(34, style="display"), fill=(255, 255, 255, 255), anchor="mm")
+        ImageDraw.Draw(canvas).text((center_x, center_y), "VS", font=_load_font(32, style="display"), fill=(255, 255, 255, 255), anchor="mm")
         return canvas
     if style == "circle":
         canvas = _composite_shapes(
             canvas,
             lambda d: (
                 d.ellipse([center_x - radius + 2, center_y - radius + 4, center_x + radius + 2, center_y + radius + 4], fill=(0, 0, 0, 110)),
-                d.ellipse([center_x - radius, center_y - radius, center_x + radius, center_y + radius], fill=(255, 255, 255, 250), outline=(*accent_rgb, 255), width=5),
+                d.ellipse([center_x - radius, center_y - radius, center_x + radius, center_y + radius], fill=(255, 255, 255, 250), outline=(*accent_rgb, 255), width=4),
             ),
         )
-        ImageDraw.Draw(canvas).text((center_x, center_y), "VS", font=_load_font(34, style="display"), fill=(*accent_rgb, 255), anchor="mm")
+        ImageDraw.Draw(canvas).text((center_x, center_y), "VS", font=_load_font(28, style="display"), fill=(*accent_rgb, 255), anchor="mm")
         return canvas
-    return _draw_shadow_text(canvas, (center_x, center_y), "VS", _load_font(62, style="display"), shadow_offset=(3, 4), anchor="mm")
-
-
-def _draw_chevron_banner(
-    canvas: Image.Image,
-    x0: int,
-    y0: int,
-    x1: int,
-    y1: int,
-    text: str,
-    fill_rgba: tuple[int, int, int, int],
-    text_rgba: tuple[int, int, int, int],
-    point_side: Literal["right", "left"] = "right",
-    tip_depth: int = 28,
-) -> Image.Image:
-    """Dessine un ruban pointu façon flyers Match Day (#1, #3, #5, #8, #10)."""
-    mid_y = (y0 + y1) // 2
-    if point_side == "right":
-        pts = [(x0, y0), (x1 - tip_depth, y0), (x1, mid_y), (x1 - tip_depth, y1), (x0, y1)]
-        text_cx = (x0 + x1 - tip_depth) // 2
-        max_w = (x1 - x0) - tip_depth - 24
-    else:
-        pts = [(x0 + tip_depth, y0), (x1, y0), (x1, y1), (x0 + tip_depth, y1), (x0, mid_y)]
-        text_cx = (x0 + tip_depth + x1) // 2
-        max_w = (x1 - x0) - tip_depth - 24
-
-    canvas = _composite_shapes(
-        canvas,
-        lambda d: (
-            d.polygon([(x + 2, y + 4) for x, y in pts], fill=(0, 0, 0, 100)),
-            d.polygon(pts, fill=fill_rgba),
-        ),
-    )
-    font = _fit_display_font(ImageDraw.Draw(canvas), text.upper(), max_width=max(120, max_w), start_size=34, min_size=19)
-    ImageDraw.Draw(canvas).text((text_cx, mid_y), text.upper(), font=font, fill=text_rgba, anchor="mm")
-    return canvas
+    return _draw_shadow_text(canvas, (center_x, center_y), "VS", _load_font(54, style="display"), shadow_offset=(3, 4), anchor="mm")
 
 
 def _draw_odds_centered(
@@ -931,33 +1012,37 @@ def _draw_odds_centered(
     card_h: int = 78,
     gap: int = 16,
     show_caption: bool = False,
+    light_surface: bool = False,
 ) -> Image.Image:
-    """Dessine des cotes officielles bien aérées et centrées (`1 / 2` ou `1 / X / 2`)."""
+    """Dessine des cotes officielles centrées (`1 / 2` ou `1 / X / 2`), thème sombre ou clair."""
     has_draw_odd = isinstance(odds_map.get("X"), (int, float))
-    entries = [("1", odds_map.get("1")), ("X", odds_map.get("X")), ("2", odds_map.get("2"))] if has_draw_odd else [("1", odds_map.get("1")), ("2", odds_map.get("2"))]
+    entries = (
+        [("1", odds_map.get("1")), ("X", odds_map.get("X")), ("2", odds_map.get("2"))]
+        if has_draw_odd
+        else [("1", odds_map.get("1")), ("2", odds_map.get("2"))]
+    )
     total_w = card_w * len(entries) + gap * (len(entries) - 1)
     start_x = center_x - total_w // 2
 
     if show_caption:
-        canvas = _draw_shadow_text(
-            canvas,
-            (center_x, y - 16),
-            "OFFICIAL ODDS" if is_en else "COTES OFFICIELLES",
-            _load_font(13, style="bold"),
-            shadow_offset=(1, 1),
-            anchor="mm",
-        )
+        cap_col = (71, 85, 105, 255) if light_surface else (241, 245, 249, 235)
+        cap_txt = "OFFICIAL ODDS" if is_en else "COTES OFFICIELLES"
+        if light_surface:
+            ImageDraw.Draw(canvas).text((center_x, y - 16), cap_txt, font=_load_font(12, style="bold"), fill=cap_col, anchor="mm")
+        else:
+            canvas = _draw_shadow_text(canvas, (center_x, y - 16), cap_txt, _load_font(12, style="bold"), fill=cap_col, shadow_offset=(1, 1), anchor="mm")
 
     def _cards(d: ImageDraw.ImageDraw) -> None:
         for idx in range(len(entries)):
             x0 = start_x + idx * (card_w + gap)
             is_hi = idx == 0
-            d.rounded_rectangle([x0 + 2, y + 4, x0 + card_w + 2, y + card_h + 4], radius=12, fill=(0, 0, 0, 100))
+            if not light_surface:
+                d.rounded_rectangle([x0 + 2, y + 4, x0 + card_w + 2, y + card_h + 4], radius=12, fill=(0, 0, 0, 95))
             d.rounded_rectangle(
                 [x0, y, x0 + card_w, y + card_h],
                 radius=12,
-                fill=(*accent_rgb, 255) if is_hi else (255, 255, 255, 248),
-                outline=(255, 255, 255, 255) if is_hi else (18, 22, 32, 30),
+                fill=(*accent_rgb, 255) if is_hi else ((255, 255, 255, 255) if light_surface else (255, 255, 255, 248)),
+                outline=(*accent_rgb, 255) if is_hi else ((203, 213, 225, 255) if light_surface else (18, 22, 32, 30)),
                 width=2,
             )
 
@@ -971,8 +1056,8 @@ def _draw_odds_centered(
     for idx, (label, val) in enumerate(entries):
         x0 = start_x + idx * (card_w + gap)
         is_hi = idx == 0
-        txt_col = (255, 255, 255, 255) if is_hi else (18, 22, 32, 255)
-        sub_col = (255, 238, 242, 230) if is_hi else (75, 85, 99, 235)
+        txt_col = (255, 255, 255, 255) if is_hi else (15, 23, 42, 255)
+        sub_col = (255, 240, 240, 235) if is_hi else (71, 85, 105, 235)
         draw.text((x0 + card_w // 2, lbl_y), label, font=lbl_font, fill=sub_col, anchor="mm")
         val_txt = f"{float(val):.2f}" if isinstance(val, (int, float)) else "—"
         draw.text((x0 + card_w // 2, val_y), val_txt, font=val_font, fill=txt_col, anchor="mm")
@@ -986,8 +1071,9 @@ def _draw_cta_centered(
     label: str,
     fill_rgb: tuple[int, int, int],
     text_rgb: tuple[int, int, int] = (255, 255, 255),
+    shadow: bool = True,
 ) -> Image.Image:
-    btn_font = _load_font(22, style="display")
+    btn_font = _load_font(21, style="display")
     clean_lbl = (label or "PARIER MAINTENANT").strip().upper()
     measure = ImageDraw.Draw(canvas)
     tb = measure.textbbox((0, 0), clean_lbl, font=btn_font)
@@ -999,14 +1085,14 @@ def _draw_cta_centered(
     y1 = y0 + btn_h
 
     def _paint(d: ImageDraw.ImageDraw) -> None:
-        d.rounded_rectangle([x0 + 2, y0 + 5, x1 + 2, y1 + 5], radius=27, fill=(0, 0, 0, 125))
+        if shadow:
+            d.rounded_rectangle([x0 + 2, y0 + 5, x1 + 2, y1 + 5], radius=27, fill=(0, 0, 0, 120))
         d.rounded_rectangle([x0, y0, x1, y1], radius=27, fill=(*fill_rgb, 255))
         ax = x1 - 26
         d.line([(ax - 6, center_y - 7), (ax + 2, center_y), (ax - 6, center_y + 7)], fill=(*text_rgb, 255), width=3)
 
     canvas = _composite_shapes(canvas, _paint)
-    text_cx = center_x - 10
-    ImageDraw.Draw(canvas).text((text_cx, center_y), clean_lbl, font=btn_font, fill=(*text_rgb, 255), anchor="mm")
+    ImageDraw.Draw(canvas).text((center_x - 10, center_y), clean_lbl, font=btn_font, fill=(*text_rgb, 255), anchor="mm")
     return canvas
 
 
@@ -1021,49 +1107,50 @@ def _draw_marketing_cta_block(
     max_width: int,
     cta_fill: tuple[int, int, int],
     cta_text: tuple[int, int, int],
+    light_surface: bool = False,
 ) -> Image.Image:
-    """Affiche le bloc marketing complet : accroche punchy + argumentaire persuasif (1-2 lignes) + bouton CTA."""
+    """Bloc marketing complet : accroche punchy + argumentaire persuasif (1-2 lignes) + CTA centré."""
     measure = ImageDraw.Draw(canvas)
     h_text = (headline or "").strip().upper()
+    h_color = (15, 23, 42, 255) if light_surface else (255, 255, 255, 255)
+    s_color = (51, 65, 85, 255) if light_surface else (255, 248, 240, 250)
+
     if h_text:
-        h_font = _fit_display_font(measure, h_text, max_width=max_width, start_size=34, min_size=22)
-        canvas = _draw_shadow_text(
-            canvas,
-            (center_x, headline_y),
-            h_text,
-            h_font,
-            fill=(255, 255, 255, 255),
-            shadow_offset=(2, 3),
-            anchor="mm",
-        )
+        h_font = _fit_display_font(measure, h_text, max_width=max_width, start_size=34 if max_width >= 600 else 28, min_size=20)
+        if light_surface:
+            ImageDraw.Draw(canvas).text((center_x, headline_y), h_text, font=h_font, fill=h_color, anchor="mm")
+        else:
+            canvas = _draw_shadow_text(canvas, (center_x, headline_y), h_text, h_font, fill=h_color, shadow_offset=(2, 3), anchor="mm")
 
     clean_sub = (subline or "").strip()
     if clean_sub:
-        sub_font = _load_font(20 if max_width >= 600 else 19, style="bold")
+        sub_font = _load_font(20 if max_width >= 600 else 18, style="bold" if not light_surface else "regular")
         lines = _wrap_text(ImageDraw.Draw(canvas), clean_sub, sub_font, max_width=max_width, max_lines=2)
-        # Si le texte est encore trop long sur 2 lignes en colonne étroite, descend légèrement le corps.
         if len(lines) == 2 and lines[-1].endswith("...") and max_width < 600:
-            sub_font = _load_font(17, style="bold")
+            sub_font = _load_font(16, style="bold" if not light_surface else "regular")
             lines = _wrap_text(ImageDraw.Draw(canvas), clean_sub, sub_font, max_width=max_width, max_lines=2)
-        line_h = 25 if max_width >= 600 else 23
+        line_h = 26 if max_width >= 600 else 23
         avail_top = headline_y + 24
         avail_bot = cta_y - 34
         total_h = len(lines) * line_h
         extra = max(0, avail_bot - avail_top - total_h)
-        block_top = avail_top + min(12, extra // 3)
+        block_top = avail_top + min(14, extra // 3)
         for i, line in enumerate(lines):
             ly = block_top + i * line_h + line_h // 2
-            canvas = _draw_shadow_text(
-                canvas,
-                (center_x, ly),
-                line,
-                sub_font,
-                fill=(255, 248, 240, 250),
-                shadow_offset=(1, 2),
-                anchor="mm",
-            )
+            if light_surface:
+                ImageDraw.Draw(canvas).text((center_x, ly), line, font=sub_font, fill=s_color, anchor="mm")
+            else:
+                canvas = _draw_shadow_text(canvas, (center_x, ly), line, sub_font, fill=s_color, shadow_offset=(1, 2), anchor="mm")
 
-    return _draw_cta_centered(canvas, center_x=center_x, center_y=cta_y, label=cta, fill_rgb=cta_fill, text_rgb=cta_text)
+    return _draw_cta_centered(
+        canvas,
+        center_x=center_x,
+        center_y=cta_y,
+        label=cta,
+        fill_rgb=cta_fill,
+        text_rgb=cta_text,
+        shadow=not light_surface,
+    )
 
 
 def _draw_minus_18_badge(canvas: Image.Image, center_x: int, center_y: int, radius: int = 19) -> Image.Image:
@@ -1076,21 +1163,45 @@ def _draw_minus_18_badge(canvas: Image.Image, center_x: int, center_y: int, radi
             width=2,
         ),
     )
-    ImageDraw.Draw(canvas).text((center_x, center_y), "-18", font=_load_font(16, style="bold"), fill=(255, 255, 255, 255), anchor="mm")
+    ImageDraw.Draw(canvas).text((center_x, center_y), "-18", font=_load_font(15, style="bold"), fill=(255, 255, 255, 255), anchor="mm")
     return canvas
 
 
-def _draw_footer_bar(canvas: Image.Image, payments: list[str], platform_label: str, is_en: bool) -> Image.Image:
-    canvas = _composite_shapes(canvas, lambda d: d.rectangle([0, 1006, POSTER_WIDTH, POSTER_HEIGHT], fill=(10, 14, 22, 232)))
+def _draw_footer_bar(
+    canvas: Image.Image,
+    payments: list[str],
+    platform_label: str,
+    is_en: bool,
+    bar_h: int = 64,
+    light_surface: bool = False,
+) -> Image.Image:
+    w, h = canvas.size
+    y0 = h - bar_h
+    cy = y0 + bar_h // 2
+    bg = (241, 245, 249, 250) if light_surface else (10, 14, 22, 232)
+    txt_pay = (51, 65, 85, 255) if light_surface else (255, 255, 255, 230)
+    txt_brand = (15, 23, 42, 255) if light_surface else (255, 255, 255, 255)
+
+    canvas = _composite_shapes(canvas, lambda d: d.rectangle([0, y0, w, h], fill=bg))
+    if light_surface:
+        canvas = _composite_shapes(canvas, lambda d: d.line([(0, y0), (w, y0)], fill=(203, 213, 225, 255), width=2))
     draw = ImageDraw.Draw(canvas)
-    f_font = _load_font(16, style="bold")
+    f_font = _load_font(15, style="bold")
     payments_str = " · ".join(str(p) for p in payments[:4]) if payments else ("Instant deposits" if is_en else "Dépôts instantanés")
-    draw.text((38, 1043), payments_str[:46], font=f_font, fill=(255, 255, 255, 235), anchor="lm")
-    draw.text((POSTER_WIDTH // 2, 1043), platform_label, font=_load_font(18, style="bold"), fill=(255, 255, 255, 255), anchor="mm")
-    return _draw_minus_18_badge(canvas, center_x=POSTER_WIDTH - 56, center_y=1043, radius=19)
+    draw.text((34, cy), payments_str[:46], font=f_font, fill=txt_pay, anchor="lm")
+    draw.text((w // 2, cy), platform_label, font=_load_font(17, style="bold"), fill=txt_brand, anchor="mm")
+    return _draw_minus_18_badge(canvas, center_x=w - 50, center_y=cy, radius=18)
 
 
-def _draw_live_pill(canvas: Image.Image, is_live: bool, live_score: dict[str, Any] | None, is_vip: bool, is_en: bool) -> Image.Image:
+def _draw_live_pill(
+    canvas: Image.Image,
+    is_live: bool,
+    live_score: dict[str, Any] | None,
+    is_vip: bool,
+    is_en: bool,
+    x_right: int | None = None,
+    top_y: int = 28,
+) -> Image.Image:
     if is_live:
         score = f" {live_score['home']}-{live_score['away']}" if (live_score and live_score.get("home") is not None and live_score.get("away") is not None) else ""
         txt = f"LIVE{score}" if is_en else f"EN DIRECT{score}"
@@ -1100,55 +1211,28 @@ def _draw_live_pill(canvas: Image.Image, is_live: bool, live_score: dict[str, An
         fill = (186, 126, 18, 255)
     else:
         return canvas
-    font = _load_font(16, style="bold")
+    font = _load_font(15, style="bold")
     tb = ImageDraw.Draw(canvas).textbbox((0, 0), txt, font=font)
-    w = (tb[2] - tb[0]) + 46
-    x0 = POSTER_WIDTH - 36 - w
+    pill_w = (tb[2] - tb[0]) + 44
+    rx = x_right if x_right is not None else (canvas.width - 34)
+    x0 = rx - pill_w
     canvas = _composite_shapes(
         canvas,
         lambda d: (
-            d.rounded_rectangle([x0, 28, POSTER_WIDTH - 36, 66], radius=19, fill=fill, outline=(255, 255, 255, 200), width=2),
-            d.ellipse([x0 + 15, 42, x0 + 25, 52], fill=(255, 255, 255, 255)),
+            d.rounded_rectangle([x0, top_y, rx, top_y + 36], radius=18, fill=fill, outline=(255, 255, 255, 210), width=2),
+            d.ellipse([x0 + 14, top_y + 13, x0 + 24, top_y + 23], fill=(255, 255, 255, 255)),
         ),
     )
-    ImageDraw.Draw(canvas).text((x0 + 34, 47), txt, font=font, fill=(255, 255, 255, 255), anchor="lm")
+    ImageDraw.Draw(canvas).text((x0 + 32, top_y + 18), txt, font=font, fill=(255, 255, 255, 255), anchor="lm")
     return canvas
 
 
-def _draw_dual_crest_showcase(
-    canvas: Image.Image,
-    badge_a: Image.Image | None,
-    badge_b: Image.Image | None,
-    team_a: str,
-    team_b: str,
-    center_y: int,
-    crest_size: int,
-    accent_rgb: tuple[int, int, int],
-    vs_style: Literal["hex", "circle", "text"] = "hex",
-    spacing: int = 230,
-) -> Image.Image:
-    """Affiche 2 très gros blasons face à face autour du `VS`, ou un titre XXL si absents (Boxe/MMA)."""
-    mid_x = POSTER_WIDTH // 2
-    if badge_a is not None or badge_b is not None:
-        if badge_a is not None:
-            canvas = _paste_image_centered(canvas, badge_a, center_x=mid_x - spacing, center_y=center_y, max_size=crest_size)
-        if badge_b is not None:
-            canvas = _paste_image_centered(canvas, badge_b, center_x=mid_x + spacing, center_y=center_y, max_size=crest_size)
-        return _draw_vs_emblem(canvas, mid_x, center_y, style=vs_style, accent_rgb=accent_rgb, radius=42)
-
-    # Repli sportif net (Boxe/MMA ou équipe sans blason TheSportsDB).
-    canvas = _draw_shadow_text(canvas, (mid_x, center_y - 46), _short_team_name(team_a, 24), _fit_display_font(ImageDraw.Draw(canvas), _short_team_name(team_a, 24), 900, 62, 34), anchor="mm")
-    canvas = _draw_vs_emblem(canvas, mid_x, center_y + 12, style=vs_style, accent_rgb=accent_rgb, radius=28)
-    if team_b:
-        canvas = _draw_shadow_text(canvas, (mid_x, center_y + 68), _short_team_name(team_b, 24), _fit_display_font(ImageDraw.Draw(canvas), _short_team_name(team_b, 24), 900, 62, 34), anchor="mm")
-    return canvas
-
-
-def _apply_soft_vignette(canvas: Image.Image, top_alpha: int = 120, mid_alpha: int = 42, bot_alpha: int = 195) -> Image.Image:
-    vert = Image.new("RGBA", (1, POSTER_HEIGHT))
+def _apply_soft_vignette(canvas: Image.Image, top_alpha: int = 120, mid_alpha: int = 40, bot_alpha: int = 195) -> Image.Image:
+    w, h = canvas.size
+    vert = Image.new("RGBA", (1, h))
     vp = vert.load()
-    for y in range(POSTER_HEIGHT):
-        r = y / float(POSTER_HEIGHT - 1)
+    for y in range(h):
+        r = y / float(max(1, h - 1))
         if r < 0.28:
             t = r / 0.28
             a = int(top_alpha * (1.0 - t) + mid_alpha * t)
@@ -1158,303 +1242,466 @@ def _apply_soft_vignette(canvas: Image.Image, top_alpha: int = 120, mid_alpha: i
         else:
             a = mid_alpha
         vp[0, y] = (10, 14, 22, a)
-    return Image.alpha_composite(canvas, vert.resize((POSTER_WIDTH, POSTER_HEIGHT), Image.Resampling.BILINEAR))
+    return Image.alpha_composite(canvas, vert.resize((w, h), Image.Resampling.BILINEAR))
+
+
+def _draw_dual_crest_showcase(
+    canvas: Image.Image,
+    badge_a: Image.Image | None,
+    badge_b: Image.Image | None,
+    team_a: str,
+    team_b: str,
+    center_x: int,
+    center_y: int,
+    crest_size: int,
+    accent_rgb: tuple[int, int, int],
+    vs_style: Literal["hex", "circle", "text"] = "hex",
+    spacing: int = 230,
+    max_text_w: int = 900,
+) -> Image.Image:
+    """Affiche les vrais blasons face à face s'ils existent, sinon une typographie XXL propre."""
+    if badge_a is not None or badge_b is not None:
+        if badge_a is not None:
+            canvas = _paste_image_centered(canvas, badge_a, center_x=center_x - spacing, center_y=center_y, max_size=crest_size)
+        else:
+            ta = _short_team_name(team_a, 14)
+            canvas = _draw_shadow_text(canvas, (center_x - spacing, center_y), ta, _fit_display_font(ImageDraw.Draw(canvas), ta, spacing * 2 - 90, 48, 28), anchor="mm")
+        if badge_b is not None:
+            canvas = _paste_image_centered(canvas, badge_b, center_x=center_x + spacing, center_y=center_y, max_size=crest_size)
+        elif team_b:
+            tb = _short_team_name(team_b, 14)
+            canvas = _draw_shadow_text(canvas, (center_x + spacing, center_y), tb, _fit_display_font(ImageDraw.Draw(canvas), tb, spacing * 2 - 90, 48, 28), anchor="mm")
+        return _draw_vs_emblem(canvas, center_x, center_y, style=vs_style, accent_rgb=accent_rgb, radius=38)
+
+    ta_full = _short_team_name(team_a, 24)
+    tb_full = _short_team_name(team_b, 24) if team_b else ""
+    canvas = _draw_shadow_text(
+        canvas,
+        (center_x, center_y - (46 if tb_full else 0)),
+        ta_full,
+        _fit_display_font(ImageDraw.Draw(canvas), ta_full, max_text_w, 60, 32),
+        anchor="mm",
+        stroke_width=2,
+    )
+    if tb_full:
+        canvas = _draw_vs_emblem(canvas, center_x, center_y + 8, style=vs_style, accent_rgb=accent_rgb, radius=26)
+        canvas = _draw_shadow_text(
+            canvas,
+            (center_x, center_y + 64),
+            tb_full,
+            _fit_display_font(ImageDraw.Draw(canvas), tb_full, max_text_w, 60, 32),
+            anchor="mm",
+            stroke_width=2,
+        )
+    return canvas
 
 
 def _render_diagonal_clash(ctx: dict[str, Any]) -> Image.Image:
-    """Layout 1 (images #1, #10) : Bande diagonale vive + MATCH DAY + gros blasons + chevrons."""
-    canvas = _apply_soft_vignette(ctx["base_bg"].convert("RGBA"), top_alpha=125, mid_alpha=68, bot_alpha=190)
-    accent = ctx["accent_rgb"]
+    """Layout 1 — 1080×1080 Carré : grande diagonale couleur + pastilles arrondies (sans chevrons)."""
+    w, h = ctx["size"]
+    pal = ctx["palette"]
+    primary = pal["primary"]
+    secondary = pal["secondary"]
+    highlight = pal["highlight"]
 
-    # Grande bande diagonale couleur marque (calques séparés).
+    canvas = _apply_soft_vignette(ctx["base_bg"].convert("RGBA"), top_alpha=120, mid_alpha=64, bot_alpha=185)
+
+    # Bande diagonale moderne avec double liseré contrasté.
     canvas = _composite_shapes(
         canvas,
-        lambda d: d.polygon([(190, 0), (1080, 0), (880, 1080), (0, 1080)], fill=(*accent, 212)),
+        lambda d: d.polygon([(170, 0), (w, 0), (w - 190, h), (0, h)], fill=(*primary, 212)),
     )
     canvas = _composite_shapes(
         canvas,
         lambda d: (
-            d.polygon([(180, 0), (192, 0), (2, 1080), (-10, 1080)], fill=(255, 255, 255, 225)),
-            d.polygon([(1072, 0), (1084, 0), (884, 1080), (872, 1080)], fill=(255, 255, 255, 190)),
+            d.polygon([(156, 0), (170, 0), (0, h), (-14, h)], fill=(*highlight, 235)),
+            d.polygon([(w - 190, h), (w - 178, h), (w + 12, 0), (w - 2, 0)], fill=(255, 255, 255, 210)),
         ),
     )
 
-    canvas = _paste_logo_transparent(canvas, ctx["brand_meta"].get("logo_path"), x=36, y=28, max_w=134, max_h=38)
+    canvas = _paste_logo_transparent(canvas, ctx["brand_meta"].get("logo_path"), x=34, y=28, max_w=134, max_h=38, variant="light")
     canvas = _draw_live_pill(canvas, ctx["is_live"], ctx["live_score"], ctx["is_vip"], ctx["is_en"])
 
-    canvas, y_after = _draw_league_header(canvas, ctx["league_badge"], ctx["competition"], center_x=540, top_y=56, badge_size=76)
-    canvas = _draw_matchday_title(canvas, ctx["is_live"], ctx["live_score"], ctx["is_en"], center_x=540, center_y=y_after + 68, start_size=118)
+    canvas, y_after = _draw_league_header(canvas, ctx["league_badge"], ctx["competition"], center_x=w // 2, top_y=64, badge_size=76)
+    canvas = _draw_matchday_title(canvas, ctx["is_live"], ctx["live_score"], ctx["is_en"], center_x=w // 2, center_y=y_after + 66, start_size=114)
 
-    # Date/heure encapsulée.
     if ctx["kickoff_label"]:
-        kf = _load_font(26, style="display")
+        kf = _load_font(24, style="display")
         tb = ImageDraw.Draw(canvas).textbbox((0, 0), ctx["kickoff_label"], font=kf)
-        kw = (tb[2] - tb[0]) + 46
+        kw = (tb[2] - tb[0]) + 44
+        ky = y_after + 148
         canvas = _composite_shapes(
             canvas,
-            lambda d: d.rounded_rectangle([540 - kw // 2, 326, 540 + kw // 2, 372], radius=8, fill=(14, 16, 24, 215), outline=(255, 255, 255, 220), width=2),
+            lambda d: d.rounded_rectangle([w // 2 - kw // 2, ky - 22, w // 2 + kw // 2, ky + 22], radius=22, fill=(*secondary, 230), outline=(*highlight, 240), width=2),
         )
-        ImageDraw.Draw(canvas).text((540, 349), ctx["kickoff_label"], font=kf, fill=(255, 255, 255, 255), anchor="mm")
+        ImageDraw.Draw(canvas).text((w // 2, ky), ctx["kickoff_label"], font=kf, fill=(255, 255, 255, 255), anchor="mm")
 
-    # Très gros blasons face à face + VS hexagonal.
+    has_both_badges = ctx["badge_a"] is not None and ctx["badge_b"] is not None
     canvas = _draw_dual_crest_showcase(
         canvas, ctx["badge_a"], ctx["badge_b"], ctx["team_a"], ctx["team_b"],
-        center_y=496, crest_size=170, accent_rgb=accent, vs_style="hex", spacing=230,
+        center_x=w // 2, center_y=498 if has_both_badges else 528, crest_size=168,
+        accent_rgb=secondary, vs_style="hex", spacing=235, max_text_w=880,
     )
 
-    # Rubans chevrons blancs opposés portant les noms d'équipes.
-    if ctx["badge_a"] is not None or ctx["badge_b"] is not None:
-        canvas = _draw_chevron_banner(canvas, 0, 612, 520, 672, _short_team_name(ctx["team_a"], 19), (255, 255, 255, 250), (14, 18, 28, 255), point_side="right")
-        if ctx["team_b"]:
-            canvas = _draw_chevron_banner(canvas, 560, 612, 1080, 672, _short_team_name(ctx["team_b"], 19), (255, 255, 255, 250), (14, 18, 28, 255), point_side="left")
+    # Pastilles arrondies propres uniquement si les 2 vrais blasons sont présents (évite tout doublon de nom).
+    if has_both_badges:
+        pill_y0, pill_y1 = 608, 666
+        ta = _short_team_name(ctx["team_a"], 18)
+        tb = _short_team_name(ctx["team_b"], 18)
+        canvas = _composite_shapes(
+            canvas,
+            lambda d: (
+                d.rounded_rectangle([54, pill_y0, 504, pill_y1], radius=29, fill=(255, 255, 255, 250)),
+                d.rounded_rectangle([576, pill_y0, w - 54, pill_y1], radius=29, fill=(*secondary, 245), outline=(255, 255, 255, 190), width=2),
+            ),
+        )
+        ImageDraw.Draw(canvas).text((279, (pill_y0 + pill_y1) // 2), ta, font=_fit_display_font(ImageDraw.Draw(canvas), ta, 390, 32, 19), fill=(15, 23, 42, 255), anchor="mm")
+        if tb:
+            ImageDraw.Draw(canvas).text((801, (pill_y0 + pill_y1) // 2), tb, font=_fit_display_font(ImageDraw.Draw(canvas), tb, 390, 32, 19), fill=(255, 255, 255, 255), anchor="mm")
 
-    canvas = _draw_odds_centered(canvas, ctx["odds_map"], center_x=540, y=696, accent_rgb=(18, 22, 32), is_en=ctx["is_en"], card_w=132, card_h=78)
-
-    # Bloc marketing complet : accroche + argumentaire persuasif + CTA blanc contrasté.
+    canvas = _draw_odds_centered(canvas, ctx["odds_map"], center_x=w // 2, y=696, accent_rgb=secondary, is_en=ctx["is_en"], card_w=132, card_h=78)
     canvas = _draw_marketing_cta_block(
         canvas,
-        center_x=540,
+        center_x=w // 2,
         headline_y=816,
-        cta_y=928,
-        headline=ctx["headline"],
-        subline=ctx["subline"],
-        cta=ctx["cta"],
-        max_width=880,
-        cta_fill=(255, 255, 255),
-        cta_text=accent,
-    )
-    return _draw_footer_bar(canvas, ctx["payments"], ctx["platform_label"], ctx["is_en"])
-
-
-def _render_stadium_hero(ctx: dict[str, Any]) -> Image.Image:
-    """Layout 2 (images #7, #12, #13) : Stade plein cadre + blasons géants 180px + date/heure XXL."""
-    canvas = _apply_soft_vignette(ctx["base_bg"].convert("RGBA"), top_alpha=125, mid_alpha=46, bot_alpha=208)
-    accent = ctx["accent_rgb"]
-
-    canvas = _paste_logo_transparent(canvas, ctx["brand_meta"].get("logo_path"), x=36, y=28, max_w=134, max_h=38)
-    canvas = _draw_live_pill(canvas, ctx["is_live"], ctx["live_score"], ctx["is_vip"], ctx["is_en"])
-
-    canvas, y_after = _draw_league_header(canvas, ctx["league_badge"], ctx["competition"], center_x=540, top_y=64, badge_size=82)
-    canvas = _draw_matchday_title(canvas, ctx["is_live"], ctx["live_score"], ctx["is_en"], center_x=540, center_y=y_after + 56, start_size=92)
-
-    # Blasons XXL 180px + noms centrés dessous.
-    crest_y = 404
-    canvas = _draw_dual_crest_showcase(
-        canvas, ctx["badge_a"], ctx["badge_b"], ctx["team_a"], ctx["team_b"],
-        center_y=crest_y, crest_size=180, accent_rgb=accent, vs_style="text", spacing=250,
-    )
-    if ctx["badge_a"] is not None or ctx["badge_b"] is not None:
-        name_font_a = _fit_display_font(ImageDraw.Draw(canvas), _short_team_name(ctx["team_a"], 18), 380, 44, 26)
-        canvas = _draw_shadow_text(canvas, (290, 534), _short_team_name(ctx["team_a"], 18), name_font_a, anchor="mm")
-        if ctx["team_b"]:
-            name_font_b = _fit_display_font(ImageDraw.Draw(canvas), _short_team_name(ctx["team_b"], 18), 380, 44, 26)
-            canvas = _draw_shadow_text(canvas, (790, 534), _short_team_name(ctx["team_b"], 18), name_font_b, anchor="mm")
-
-    if ctx["kickoff_label"]:
-        canvas = _draw_shadow_text(canvas, (540, 602), ctx["kickoff_label"], _load_font(38, style="display"), fill=(255, 255, 255, 255), shadow_offset=(2, 3), anchor="mm", stroke_width=2)
-
-    canvas = _draw_odds_centered(canvas, ctx["odds_map"], center_x=540, y=654, accent_rgb=accent, is_en=ctx["is_en"], card_w=136, card_h=78)
-    canvas = _draw_marketing_cta_block(
-        canvas,
-        center_x=540,
-        headline_y=800,
-        cta_y=922,
-        headline=ctx["headline"],
-        subline=ctx["subline"],
-        cta=ctx["cta"],
-        max_width=900,
-        cta_fill=accent,
-        cta_text=(255, 255, 255),
-    )
-    return _draw_footer_bar(canvas, ctx["payments"], ctx["platform_label"], ctx["is_en"])
-
-
-def _render_vertical_split(ctx: dict[str, Any]) -> Image.Image:
-    """Layout 3 (images #3, #11) : Split vertical couleur marque / photo + MATCH DAY géant en haut."""
-    canvas = ctx["base_bg"].convert("RGBA")
-    accent = ctx["accent_rgb"]
-
-    # Pan gauche couleur marque (52% largeur) + liseré blanc net.
-    split_x = 562
-    canvas = _composite_shapes(
-        canvas,
-        lambda d: (
-            d.rectangle([0, 0, split_x, POSTER_HEIGHT], fill=(*accent, 236)),
-            d.rectangle([split_x - 3, 0, split_x + 3, POSTER_HEIGHT], fill=(255, 255, 255, 245)),
-        ),
-    )
-    # Voile léger en haut à droite pour KORA + MATCH DAY géant.
-    top_shade = Image.new("RGBA", (1, 340))
-    tp = top_shade.load()
-    for y in range(340):
-        tp[0, y] = (10, 14, 22, int(140 * (1.0 - y / 340.0)))
-    canvas.alpha_composite(top_shade.resize((POSTER_WIDTH, 340), Image.Resampling.BILINEAR), (0, 0))
-
-    # Logo KORA côté photo en haut à droite (le R rouge ressort parfaitement !).
-    canvas = _paste_logo_transparent(canvas, ctx["brand_meta"].get("logo_path"), x=POSTER_WIDTH - 172, y=28, max_w=134, max_h=38)
-    canvas = _draw_live_pill(canvas, ctx["is_live"], ctx["live_score"], ctx["is_vip"], ctx["is_en"]) if (ctx["is_live"] or ctx["is_vip"]) else canvas
-
-    # Compétition à gauche en haut.
-    canvas, y_lg = _draw_league_header(canvas, ctx["league_badge"], ctx["competition"], center_x=split_x // 2, top_y=36, badge_size=64)
-
-    # Titre MATCH DAY XXL traversant la séparation.
-    canvas = _draw_matchday_title(canvas, ctx["is_live"], ctx["live_score"], ctx["is_en"], center_x=540, center_y=max(216, y_lg + 62), max_width=980, start_size=128)
-
-    # Duel empilé à gauche : [Blason 135px] + [Chevron noir/blanc nom].
-    if ctx["badge_a"] is not None:
-        canvas = _paste_image_centered(canvas, ctx["badge_a"], center_x=118, center_y=392, max_size=128)
-        canvas = _draw_chevron_banner(canvas, 198, 362, split_x - 20, 422, _short_team_name(ctx["team_a"], 16), (16, 18, 26, 245), (255, 255, 255, 255), point_side="right")
-    else:
-        canvas = _draw_chevron_banner(canvas, 34, 360, split_x - 24, 424, _short_team_name(ctx["team_a"], 20), (16, 18, 26, 245), (255, 255, 255, 255), point_side="right")
-
-    canvas = _draw_vs_emblem(canvas, split_x // 2, 474, style="circle", accent_rgb=accent, radius=28)
-
-    if ctx["team_b"]:
-        if ctx["badge_b"] is not None:
-            canvas = _paste_image_centered(canvas, ctx["badge_b"], center_x=118, center_y=556, max_size=128)
-            canvas = _draw_chevron_banner(canvas, 198, 526, split_x - 20, 586, _short_team_name(ctx["team_b"], 16), (255, 255, 255, 250), (16, 18, 26, 255), point_side="right")
-        else:
-            canvas = _draw_chevron_banner(canvas, 34, 524, split_x - 24, 588, _short_team_name(ctx["team_b"], 20), (255, 255, 255, 250), (16, 18, 26, 255), point_side="right")
-
-    if ctx["kickoff_label"]:
-        canvas = _draw_shadow_text(canvas, (split_x // 2, 638), ctx["kickoff_label"], _load_font(28, style="display"), anchor="mm")
-
-    canvas = _draw_odds_centered(canvas, ctx["odds_map"], center_x=split_x // 2, y=680, accent_rgb=(16, 18, 26), is_en=ctx["is_en"], card_w=122, card_h=72, gap=12)
-
-    # Bloc marketing complet dans la colonne marque : accroche + argumentaire + CTA blanc contrasté.
-    canvas = _draw_marketing_cta_block(
-        canvas,
-        center_x=split_x // 2,
-        headline_y=798,
         cta_y=930,
         headline=ctx["headline"],
         subline=ctx["subline"],
         cta=ctx["cta"],
-        max_width=split_x - 64,
-        cta_fill=(255, 255, 255),
-        cta_text=accent,
+        max_width=880,
+        cta_fill=pal["cta_fill"],
+        cta_text=pal["cta_text"],
     )
+    return _draw_footer_bar(canvas, ctx["payments"], ctx["platform_label"], ctx["is_en"], bar_h=68)
 
-    return _draw_footer_bar(canvas, ctx["payments"], ctx["platform_label"], ctx["is_en"])
 
+def _render_stadium_hero(ctx: dict[str, Any]) -> Image.Image:
+    """Layout 2 — 1280×720 Paysage 16:9 : stade plein cadre + 2 colonnes verre fumé."""
+    w, h = ctx["size"]
+    pal = ctx["palette"]
+    primary = pal["primary"]
+    highlight = pal["highlight"]
 
-def _render_banner_crest(ctx: dict[str, Any]) -> Image.Image:
-    """Layout 4 (image #5) : Fanion de championnat en pointe en haut + blasons géants + rubans chevrons."""
-    canvas = _apply_soft_vignette(ctx["base_bg"].convert("RGBA"), top_alpha=100, mid_alpha=52, bot_alpha=210)
-    accent = ctx["accent_rgb"]
+    base = ctx["base_bg"].convert("RGBA")
+    # Voile doux latéral (jamais de polygone opaque : laisse respirer la photo du stade).
+    horiz = Image.new("RGBA", (w, 1))
+    hp = horiz.load()
+    for x in range(w):
+        ratio = x / float(max(1, w - 1))
+        a = int(165 - 70 * math.sin(ratio * math.pi * 0.5))
+        hp[x, 0] = (10, 14, 24, max(65, a))
+    canvas = Image.alpha_composite(base, horiz.resize((w, h), Image.Resampling.BILINEAR))
+    canvas = _apply_soft_vignette(canvas, top_alpha=115, mid_alpha=24, bot_alpha=165)
 
-    # Grand fanion vertical en pointe centré en haut.
-    pennant = [(210, 0), (870, 0), (870, 360), (540, 466), (210, 360)]
-    pennant_inner = [(226, 0), (854, 0), (854, 348), (540, 446), (226, 348)]
+    canvas = _paste_logo_transparent(canvas, ctx["brand_meta"].get("logo_path"), x=42, y=30, max_w=136, max_h=38, variant="light")
+    canvas = _draw_live_pill(canvas, ctx["is_live"], ctx["live_score"], ctx["is_vip"], ctx["is_en"], top_y=30)
+
+    # Colonne gauche : compétition + affiche XXL + date/heure.
+    left_cx = 368
+    comp_txt = (ctx["competition"] or "SPORT").upper()[:30]
+    comp_f = _load_font(18, style="bold")
+    tb = ImageDraw.Draw(canvas).textbbox((0, 0), comp_txt, font=comp_f)
+    pw = (tb[2] - tb[0]) + 42
     canvas = _composite_shapes(
         canvas,
-        lambda d: (
-            d.polygon([(x, y + 8) for x, y in pennant], fill=(0, 0, 0, 120)),
-            d.polygon(pennant, fill=(*accent, 252)),
-            d.polygon(pennant_inner, outline=(255, 255, 255, 130), width=3),
-        ),
+        lambda d: d.rounded_rectangle([left_cx - pw // 2, 114, left_cx + pw // 2, 152], radius=19, fill=(*primary, 245)),
     )
+    ImageDraw.Draw(canvas).text((left_cx, 133), comp_txt, font=comp_f, fill=(255, 255, 255, 255), anchor="mm")
 
-    canvas = _paste_logo_transparent(canvas, ctx["brand_meta"].get("logo_path"), x=36, y=28, max_w=134, max_h=38)
-    canvas = _draw_live_pill(canvas, ctx["is_live"], ctx["live_score"], ctx["is_vip"], ctx["is_en"])
+    if ctx["league_badge"] is not None:
+        canvas = _paste_image_centered(canvas, ctx["league_badge"], center_x=left_cx, center_y=204, max_size=72, shadow_alpha=110)
 
-    canvas, y_lg = _draw_league_header(canvas, ctx["league_badge"], ctx["competition"], center_x=540, top_y=36, badge_size=92)
-    canvas = _draw_matchday_title(canvas, ctx["is_live"], ctx["live_score"], ctx["is_en"], center_x=540, center_y=y_lg + 58, max_width=580, start_size=76, stroke_width=2)
-    if ctx["kickoff_label"]:
-        canvas = _draw_shadow_text(canvas, (540, 346), ctx["kickoff_label"], _load_font(34, style="display"), anchor="mm")
-
-    # Blasons XXL face à face juste sous la pointe du fanion.
+    match_cy = 374 if ctx["league_badge"] is not None else 334
     canvas = _draw_dual_crest_showcase(
         canvas, ctx["badge_a"], ctx["badge_b"], ctx["team_a"], ctx["team_b"],
-        center_y=548, crest_size=166, accent_rgb=accent, vs_style="text", spacing=255,
+        center_x=left_cx, center_y=match_cy, crest_size=148,
+        accent_rgb=primary, vs_style="circle", spacing=175, max_text_w=620,
+    )
+    if ctx["badge_a"] is not None:
+        na = _short_team_name(ctx["team_a"], 16)
+        canvas = _draw_shadow_text(canvas, (left_cx - 175, match_cy + 100), na, _fit_display_font(ImageDraw.Draw(canvas), na, 260, 32, 20), anchor="mm")
+    if ctx["badge_b"] is not None and ctx["team_b"]:
+        nb = _short_team_name(ctx["team_b"], 16)
+        canvas = _draw_shadow_text(canvas, (left_cx + 175, match_cy + 100), nb, _fit_display_font(ImageDraw.Draw(canvas), nb, 260, 32, 20), anchor="mm")
+
+    if ctx["kickoff_label"]:
+        canvas = _draw_shadow_text(
+            canvas, (left_cx, 560), ctx["kickoff_label"], _load_font(30, style="display"), fill=(*highlight, 255), shadow_offset=(2, 3), anchor="mm"
+        )
+
+    # Colonne droite : carte verre fumé (cotes + bloc marketing + CTA).
+    card_x0, card_y0, card_x1, card_y1 = 720, 128, 1236, 610
+    card_cx = (card_x0 + card_x1) // 2
+    canvas = _composite_shapes(
+        canvas,
+        lambda d: d.rounded_rectangle(
+            [card_x0, card_y0, card_x1, card_y1],
+            radius=28,
+            fill=(14, 20, 34, 212),
+            outline=(255, 255, 255, 68),
+            width=2,
+        ),
+    )
+    # Liseré supérieur accentué.
+    canvas = _composite_shapes(
+        canvas,
+        lambda d: d.rounded_rectangle([card_x0 + 36, card_y0, card_x1 - 36, card_y0 + 7], radius=4, fill=(*highlight, 255)),
     )
 
-    if ctx["badge_a"] is not None or ctx["badge_b"] is not None:
-        canvas = _draw_chevron_banner(canvas, 36, 650, 514, 706, _short_team_name(ctx["team_a"], 18), (*accent, 248), (255, 255, 255, 255), point_side="right")
-        if ctx["team_b"]:
-            canvas = _draw_chevron_banner(canvas, 566, 650, 1044, 706, _short_team_name(ctx["team_b"], 18), (*accent, 248), (255, 255, 255, 255), point_side="left")
+    kicker = ("LIVE NOW" if ctx["is_live"] else "MATCH DAY") if ctx["is_en"] else ("EN DIRECT" if ctx["is_live"] else "JOUR DE MATCH")
+    ImageDraw.Draw(canvas).text((card_cx, card_y0 + 50), kicker, font=_load_font(22, style="display"), fill=(*highlight, 255), anchor="mm")
 
-    canvas = _draw_odds_centered(canvas, ctx["odds_map"], center_x=540, y=732, accent_rgb=accent, is_en=ctx["is_en"], card_w=128, card_h=72)
+    canvas = _draw_odds_centered(
+        canvas, ctx["odds_map"], center_x=card_cx, y=card_y0 + 106, accent_rgb=primary, is_en=ctx["is_en"], card_w=126, card_h=76, gap=14, show_caption=True
+    )
     canvas = _draw_marketing_cta_block(
         canvas,
-        center_x=540,
-        headline_y=838,
-        cta_y=944,
+        center_x=card_cx,
+        headline_y=card_y0 + 252,
+        cta_y=card_y0 + 408,
         headline=ctx["headline"],
         subline=ctx["subline"],
         cta=ctx["cta"],
-        max_width=900,
-        cta_fill=(255, 255, 255),
-        cta_text=accent,
+        max_width=(card_x1 - card_x0) - 68,
+        cta_fill=pal["cta_fill"],
+        cta_text=pal["cta_text"],
     )
-    return _draw_footer_bar(canvas, ctx["payments"], ctx["platform_label"], ctx["is_en"])
+    return _draw_footer_bar(canvas, ctx["payments"], ctx["platform_label"], ctx["is_en"], bar_h=60)
+
+
+def _render_vertical_split(ctx: dict[str, Any]) -> Image.Image:
+    """Layout 3 — 1200×750 Éditorial 16:10 : panneau gauche BLANC LUMINEUX + photo brute à droite."""
+    w, h = ctx["size"]
+    pal = ctx["palette"]
+    primary = pal["primary"]
+    split_x = 576  # 48 % panneau éditorial blanc, 52 % photo sportive lumineuse
+
+    canvas = ctx["base_bg"].convert("RGBA")
+    # Voile ultra-léger uniquement dans le coin haut droit pour la pilule Live.
+    canvas = _composite_shapes(
+        canvas,
+        lambda d: (
+            d.rectangle([0, 0, split_x, h], fill=(248, 250, 252, 255)),
+            d.rectangle([split_x, 0, split_x + 8, h], fill=(*primary, 255)),
+        ),
+    )
+
+    # Logo KORA sombre sur fond blanc pur !
+    canvas = _paste_logo_transparent(canvas, ctx["brand_meta"].get("logo_path"), x=42, y=30, max_w=138, max_h=40, variant="dark")
+    if ctx["is_live"] or ctx["is_vip"]:
+        canvas = _draw_live_pill(canvas, ctx["is_live"], ctx["live_score"], ctx["is_vip"], ctx["is_en"], x_right=w - 30, top_y=28)
+
+    # Compétition + vraie ligue si dispo.
+    col_cx = split_x // 2
+    y_top = 98
+    if ctx["league_badge"] is not None:
+        canvas = _paste_image_centered(canvas, ctx["league_badge"], center_x=col_cx, center_y=y_top + 28, max_size=56, shadow_alpha=45)
+        y_top += 72
+    comp_txt = (ctx["competition"] or "SPORT").upper()[:30]
+    ImageDraw.Draw(canvas).text((col_cx, y_top), comp_txt, font=_load_font(16, style="bold"), fill=(*primary, 255), anchor="mm")
+
+    # Titre éditorial net + barre colorée.
+    match_y = y_top + 48
+    ta = _short_team_name(ctx["team_a"], 20)
+    tb = _short_team_name(ctx["team_b"], 20) if ctx["team_b"] else ""
+    draw = ImageDraw.Draw(canvas)
+    draw.text((col_cx, match_y), ta, font=_fit_display_font(draw, ta, split_x - 84, 48, 26), fill=(15, 23, 42, 255), anchor="mm")
+    if tb:
+        draw.text((col_cx, match_y + 38), "VS", font=_load_font(18, style="bold"), fill=(*primary, 255), anchor="mm")
+        draw.text((col_cx, match_y + 76), tb, font=_fit_display_font(draw, tb, split_x - 84, 48, 26), fill=(15, 23, 42, 255), anchor="mm")
+        next_y = match_y + 116
+    else:
+        next_y = match_y + 48
+
+    # Ligne de séparation courte et colorée.
+    canvas = _composite_shapes(canvas, lambda d: d.rounded_rectangle([col_cx - 46, next_y, col_cx + 46, next_y + 5], radius=3, fill=(*primary, 255)))
+    if ctx["kickoff_label"]:
+        ImageDraw.Draw(canvas).text((col_cx, next_y + 28), ctx["kickoff_label"], font=_load_font(18, style="bold"), fill=(71, 85, 105, 255), anchor="mm")
+
+    odds_y = min(450, next_y + 78)
+    canvas = _draw_odds_centered(
+        canvas, ctx["odds_map"], center_x=col_cx, y=odds_y, accent_rgb=primary, is_en=ctx["is_en"], card_w=124, card_h=72, gap=14, show_caption=True, light_surface=True
+    )
+
+    # Bloc marketing sombre-sur-clair ultra-lisible + CTA plein couleur.
+    canvas = _draw_marketing_cta_block(
+        canvas,
+        center_x=col_cx,
+        headline_y=odds_y + 114,
+        cta_y=646,
+        headline=ctx["headline"],
+        subline=ctx["subline"],
+        cta=ctx["cta"],
+        max_width=split_x - 76,
+        cta_fill=primary,
+        cta_text=(255, 255, 255),
+        light_surface=True,
+    )
+
+    # N'affiche les blasons côté photo que si les 2 vrais blasons sont disponibles (équilibre visuel garanti).
+    if ctx["badge_a"] is not None and ctx["badge_b"] is not None:
+        photo_cx = split_x + (w - split_x) // 2
+        badge_strip_y = h - 146
+        canvas = _paste_image_centered(canvas, ctx["badge_a"], center_x=photo_cx - 108, center_y=badge_strip_y, max_size=110)
+        canvas = _paste_image_centered(canvas, ctx["badge_b"], center_x=photo_cx + 108, center_y=badge_strip_y, max_size=110)
+
+    return _draw_footer_bar(canvas, ctx["payments"], ctx["platform_label"], ctx["is_en"], bar_h=58, light_surface=True)
+
+
+def _render_banner_crest(ctx: dict[str, Any]) -> Image.Image:
+    """Layout 4 — 1080×1350 Portrait 4:5 : fanion de ligue en haut + grand tableau de score arrondi."""
+    w, h = ctx["size"]
+    pal = ctx["palette"]
+    primary = pal["primary"]
+    secondary = pal["secondary"]
+    highlight = pal["highlight"]
+
+    canvas = _apply_soft_vignette(ctx["base_bg"].convert("RGBA"), top_alpha=95, mid_alpha=36, bot_alpha=215)
+
+    # Grand fanion vertical en pointe.
+    pennant = [(200, 0), (w - 200, 0), (w - 200, 388), (w // 2, 502), (200, 388)]
+    pennant_inner = [(216, 0), (w - 216, 0), (w - 216, 376), (w // 2, 480), (216, 376)]
+    canvas = _composite_shapes(
+        canvas,
+        lambda d: (
+            d.polygon([(x, y + 10) for x, y in pennant], fill=(0, 0, 0, 125)),
+            d.polygon(pennant, fill=(*primary, 250)),
+            d.polygon(pennant_inner, outline=(*highlight, 195), width=3),
+        ),
+    )
+
+    canvas = _paste_logo_transparent(canvas, ctx["brand_meta"].get("logo_path"), x=36, y=30, max_w=134, max_h=38, variant="light")
+    canvas = _draw_live_pill(canvas, ctx["is_live"], ctx["live_score"], ctx["is_vip"], ctx["is_en"])
+
+    canvas, y_lg = _draw_league_header(canvas, ctx["league_badge"], ctx["competition"], center_x=w // 2, top_y=52, badge_size=90)
+    canvas = _draw_matchday_title(canvas, ctx["is_live"], ctx["live_score"], ctx["is_en"], center_x=w // 2, center_y=y_lg + 68, max_width=600, start_size=82, stroke_width=2)
+    if ctx["kickoff_label"]:
+        canvas = _draw_shadow_text(canvas, (w // 2, 378), ctx["kickoff_label"], _load_font(34, style="display"), fill=(*highlight, 255), anchor="mm")
+
+    # Espace blasons généreux sous la pointe du fanion.
+    has_both_badges = ctx["badge_a"] is not None and ctx["badge_b"] is not None
+    canvas = _draw_dual_crest_showcase(
+        canvas, ctx["badge_a"], ctx["badge_b"], ctx["team_a"], ctx["team_b"],
+        center_x=w // 2, center_y=648, crest_size=186,
+        accent_rgb=primary, vs_style="text", spacing=260, max_text_w=900,
+    )
+
+    # Grand tableau de score moderne arrondi (sans chevrons !) portant noms (si 2 blasons) & cotes.
+    board_y0, board_y1 = 796, 1020
+    canvas = _composite_shapes(
+        canvas,
+        lambda d: d.rounded_rectangle([72, board_y0, w - 72, board_y1], radius=28, fill=(*secondary, 224), outline=(255, 255, 255, 85), width=2),
+    )
+    if has_both_badges:
+        ta = _short_team_name(ctx["team_a"], 17)
+        tb = _short_team_name(ctx["team_b"], 17)
+        draw = ImageDraw.Draw(canvas)
+        draw.text((280, board_y0 + 52), ta, font=_fit_display_font(draw, ta, 350, 36, 20), fill=(255, 255, 255, 255), anchor="mm")
+        draw.text((w // 2, board_y0 + 52), "—", font=_load_font(28, style="display"), fill=(*highlight, 255), anchor="mm")
+        if tb:
+            draw.text((w - 280, board_y0 + 52), tb, font=_fit_display_font(draw, tb, 350, 36, 20), fill=(255, 255, 255, 255), anchor="mm")
+        odds_y = board_y0 + 114
+    else:
+        odds_y = board_y0 + 82
+
+    canvas = _draw_odds_centered(
+        canvas, ctx["odds_map"], center_x=w // 2, y=odds_y, accent_rgb=primary, is_en=ctx["is_en"], card_w=146, card_h=82, gap=18, show_caption=not has_both_badges
+    )
+
+    canvas = _draw_marketing_cta_block(
+        canvas,
+        center_x=w // 2,
+        headline_y=1086,
+        cta_y=1212,
+        headline=ctx["headline"],
+        subline=ctx["subline"],
+        cta=ctx["cta"],
+        max_width=880,
+        cta_fill=pal["cta_fill"],
+        cta_text=pal["cta_text"],
+    )
+    return _draw_footer_bar(canvas, ctx["payments"], ctx["platform_label"], ctx["is_en"], bar_h=72)
 
 
 def _render_gameweek_slate(ctx: dict[str, Any]) -> Image.Image:
-    """Layout 5 (image #15 Gameweek 38) : Multi-matchs empilés avec blasons face à face et cotes."""
-    canvas = _apply_soft_vignette(ctx["base_bg"].convert("RGBA"), top_alpha=140, mid_alpha=115, bot_alpha=215)
-    accent = ctx["accent_rgb"]
+    """Layout 5 — 1080×1350 Portrait 4:5 : cartes magazine multi-matchs (sans chevrons)."""
+    w, h = ctx["size"]
+    pal = ctx["palette"]
+    primary = pal["primary"]
+    secondary = pal["secondary"]
+    highlight = pal["highlight"]
 
-    canvas = _paste_logo_transparent(canvas, ctx["brand_meta"].get("logo_path"), x=36, y=28, max_w=134, max_h=38)
+    canvas = _apply_soft_vignette(ctx["base_bg"].convert("RGBA"), top_alpha=145, mid_alpha=110, bot_alpha=215)
+    canvas = _paste_logo_transparent(canvas, ctx["brand_meta"].get("logo_path"), x=36, y=30, max_w=134, max_h=38, variant="light")
 
-    # Bandeau titre en haut centré façon GAMEWEEK.
+    # Titre magazine centré épuré.
+    title_txt = "TOP FIXTURES" if ctx["is_en"] else "AFFICHE DE LA JOURNÉE"
+    canvas = _draw_shadow_text(canvas, (w // 2, 118), title_txt, _fit_display_font(ImageDraw.Draw(canvas), title_txt, 880, 62, 36), fill=(255, 255, 255, 255), shadow_offset=(2, 4), anchor="mm")
+    comp_sub = (ctx["competition"] or "MULTI-MATCH").upper()[:38]
     canvas = _composite_shapes(
         canvas,
-        lambda d: d.rounded_rectangle([200, 48, 880, 142], radius=16, fill=(255, 255, 255, 250)),
+        lambda d: d.rounded_rectangle([w // 2 - 220, 166, w // 2 + 220, 206], radius=20, fill=(*primary, 240)),
     )
-    gw_title = "TOP FIXTURES" if ctx["is_en"] else "AFFICHE DE LA JOURNÉE"
-    ImageDraw.Draw(canvas).text((540, 84), gw_title, font=_fit_display_font(ImageDraw.Draw(canvas), gw_title, 620, 52, 32), fill=(18, 22, 32, 255), anchor="mm")
-    comp_sub = (ctx["competition"] or "MULTI-MATCH").upper()[:36]
-    ImageDraw.Draw(canvas).text((540, 122), comp_sub, font=_load_font(20, style="bold"), fill=(*accent, 255), anchor="mm")
+    ImageDraw.Draw(canvas).text((w // 2, 186), comp_sub, font=_load_font(18, style="bold"), fill=(255, 255, 255, 255), anchor="mm")
 
     if ctx["league_badge"] is not None:
-        canvas = _paste_image_centered(canvas, ctx["league_badge"], center_x=540, center_y=194, max_size=70)
+        canvas = _paste_image_centered(canvas, ctx["league_badge"], center_x=w // 2, center_y=260, max_size=72)
+        first_y = 324
+    else:
+        first_y = 262
 
-    # Jusqu'à 3 lignes de matchs empilées.
     slate_matches = ctx["slate_matches"][:3]
-    row_y_positions = [242, 412, 582]
+    card_h = 200
+    card_gap = 28
     for idx, entry in enumerate(slate_matches):
-        ry = row_y_positions[idx]
-        ta = _short_team_name(entry["team_a"], 15)
-        tb = _short_team_name(entry["team_b"], 15)
+        cy0 = first_y + idx * (card_h + card_gap)
+        cy1 = cy0 + card_h
+        ta = _short_team_name(entry["team_a"], 17)
+        tb = _short_team_name(entry["team_b"], 17)
         ba = entry.get("badge_a")
         bb = entry.get("badge_b")
         odds = entry.get("odds") or {}
 
-        # Deux rubans opposés (couleur marque à gauche, blanc pur à droite).
-        canvas = _draw_chevron_banner(canvas, 38, ry + 12, 502, ry + 90, "", (*accent, 240), (255, 255, 255, 255), point_side="right", tip_depth=26)
-        canvas = _draw_chevron_banner(canvas, 578, ry + 12, 1042, ry + 90, "", (255, 255, 255, 246), (18, 22, 32, 255), point_side="left", tip_depth=26)
+        # Carte moderne verre fumé avec liseré vertical coloré à gauche.
+        canvas = _composite_shapes(
+            canvas,
+            lambda d, y0=cy0, y1=cy1: (
+                d.rounded_rectangle([62, y0 + 4, w - 62, y1 + 4], radius=24, fill=(0, 0, 0, 95)),
+                d.rounded_rectangle([60, y0, w - 60, y1], radius=24, fill=(*secondary, 224), outline=(255, 255, 255, 65), width=2),
+                d.rounded_rectangle([60, y0 + 24, 72, y1 - 24], radius=6, fill=(*highlight, 255)),
+            ),
+        )
 
+        match_row_y = cy0 + 68
         if ba is not None:
-            canvas = _paste_image_centered(canvas, ba, center_x=108, center_y=ry + 51, max_size=72)
-            ImageDraw.Draw(canvas).text((314, ry + 51), ta, font=_fit_display_font(ImageDraw.Draw(canvas), ta, 280, 32, 18), fill=(255, 255, 255, 255), anchor="mm")
+            canvas = _paste_image_centered(canvas, ba, center_x=148, center_y=match_row_y, max_size=72)
+            ImageDraw.Draw(canvas).text((346, match_row_y), ta, font=_fit_display_font(ImageDraw.Draw(canvas), ta, 280, 32, 18), fill=(255, 255, 255, 255), anchor="mm")
         else:
-            ImageDraw.Draw(canvas).text((262, ry + 51), ta, font=_fit_display_font(ImageDraw.Draw(canvas), ta, 360, 32, 18), fill=(255, 255, 255, 255), anchor="mm")
+            ImageDraw.Draw(canvas).text((294, match_row_y), ta, font=_fit_display_font(ImageDraw.Draw(canvas), ta, 390, 34, 20), fill=(255, 255, 255, 255), anchor="mm")
 
-        canvas = _draw_vs_emblem(canvas, 540, ry + 51, style="circle", accent_rgb=accent, radius=28)
+        canvas = _draw_vs_emblem(canvas, w // 2, match_row_y, style="circle", accent_rgb=primary, radius=25)
 
         if bb is not None:
-            canvas = _paste_image_centered(canvas, bb, center_x=972, center_y=ry + 51, max_size=72)
-            ImageDraw.Draw(canvas).text((766, ry + 51), tb, font=_fit_display_font(ImageDraw.Draw(canvas), tb, 280, 32, 18), fill=(18, 22, 32, 255), anchor="mm")
+            canvas = _paste_image_centered(canvas, bb, center_x=w - 148, center_y=match_row_y, max_size=72)
+            ImageDraw.Draw(canvas).text((w - 346, match_row_y), tb, font=_fit_display_font(ImageDraw.Draw(canvas), tb, 280, 32, 18), fill=(255, 255, 255, 255), anchor="mm")
         else:
-            ImageDraw.Draw(canvas).text((818, ry + 51), tb, font=_fit_display_font(ImageDraw.Draw(canvas), tb, 360, 32, 18), fill=(18, 22, 32, 255), anchor="mm")
+            ImageDraw.Draw(canvas).text((w - 294, match_row_y), tb, font=_fit_display_font(ImageDraw.Draw(canvas), tb, 390, 34, 20), fill=(255, 255, 255, 255), anchor="mm")
 
-        # Ligne compacte de cotes sous chaque rencontre.
-        canvas = _draw_odds_centered(canvas, odds, center_x=540, y=ry + 100, accent_rgb=accent, is_en=ctx["is_en"], card_w=108, card_h=50, gap=12)
+        canvas = _draw_odds_centered(canvas, odds, center_x=w // 2, y=cy0 + 122, accent_rgb=primary, is_en=ctx["is_en"], card_w=122, card_h=58, gap=14)
 
     canvas = _draw_marketing_cta_block(
         canvas,
-        center_x=540,
-        headline_y=794,
-        cta_y=926,
+        center_x=w // 2,
+        headline_y=1066,
+        cta_y=1208,
         headline=ctx["headline"],
         subline=ctx["subline"],
         cta=ctx["cta"],
-        max_width=900,
-        cta_fill=accent,
-        cta_text=(255, 255, 255),
+        max_width=880,
+        cta_fill=pal["cta_fill"],
+        cta_text=pal["cta_text"],
     )
-    return _draw_footer_bar(canvas, ctx["payments"], ctx["platform_label"], ctx["is_en"])
+    return _draw_footer_bar(canvas, ctx["payments"], ctx["platform_label"], ctx["is_en"], bar_h=72)
 
 
 def export_campaign_poster(
@@ -1471,8 +1718,9 @@ def export_campaign_poster(
     badge_cache_dir: Path | None = None,
     league_cache_dir: Path | None = None,
     featured_matches_raw: list[dict[str, Any]] | None = None,
+    palette_override: str | None = None,
 ) -> Path:
-    """Crée un flyer publicitaire B2C carré 1080x1080 avec blasons, photo Unsplash et 5 templates."""
+    """Crée une affiche publicitaire B2C variée (format, palette, forme) sans aucun faux logo."""
     output_path.parent.mkdir(parents=True, exist_ok=True)
     meta = kpi_meta or {}
     is_en = str(meta.get("language", "fr")).lower() == "en"
@@ -1510,18 +1758,19 @@ def export_campaign_poster(
             if len(raw_list) >= 3:
                 break
 
-    theme_name, bg_start, bg_end, accent_rgb = _detect_visual_theme(
+    theme_name, _theme_bg_start, _theme_bg_end, _theme_accent = _detect_visual_theme(
         competition=competition,
         target_segment=brief.target_segment,
         brand_rgb=brand_rgb,
     )
     layout = _choose_layout(
-        fixture_title,
-        theme_name,
-        is_live,
+        theme_name=theme_name,
+        is_live=is_live,
         multi_match_count=len(raw_list),
         layout_override=layout_override,
     )
+    _, palette = _resolve_palette(brand_rgb=brand_rgb, theme_name=theme_name, palette_override=palette_override)
+    size = LAYOUT_DIMENSIONS[layout]
 
     photo_bg = None
     badge_a = None
@@ -1537,6 +1786,7 @@ def export_campaign_poster(
             fixture_title=fixture_title,
             settings=cfg,
             cache_dir=unsplash_cache_dir,
+            target_size=size,
         )
         league_badge = fetch_league_badge(competition, settings=cfg, cache_dir=league_cache_dir)
         if team_a:
@@ -1558,7 +1808,9 @@ def export_campaign_poster(
                 ba, bb = None, None
             slate_matches.append({"team_a": ta, "team_b": tb, "badge_a": ba, "badge_b": bb, "odds": m.get("odds") or {}})
 
-    base_bg = photo_bg if photo_bg is not None else _draw_vibrant_studio_backdrop(bg_start, bg_end, accent_rgb)
+    base_bg = photo_bg if photo_bg is not None else _draw_vibrant_studio_backdrop(
+        palette["bg_start"], palette["bg_end"], palette["highlight"], size=size
+    )
     headline, subline, cta = _resolve_b2c_poster_copy(
         brief=brief,
         theme_name=theme_name,
@@ -1568,8 +1820,6 @@ def export_campaign_poster(
         is_live=is_live,
         is_en=is_en,
     )
-    # Si le marketeur saisit explicitement une promo, elle est mise en avant en subline
-    # complète sous une accroche courte punchy avec un CTA orienté offre.
     clean_promo = (promo_note or "").strip()
     if clean_promo and not _contains_forbidden_crm_jargon(clean_promo):
         headline = "SPECIAL MATCHDAY OFFER!" if is_en else "OFFRE SPÉCIALE DU JOUR !"
@@ -1581,6 +1831,8 @@ def export_campaign_poster(
     platform_label = _resolve_platform_display_label(brand_meta, brand_name)
 
     ctx: dict[str, Any] = {
+        "size": size,
+        "palette": palette,
         "base_bg": base_bg,
         "brand_meta": brand_meta,
         "competition": competition,
@@ -1594,7 +1846,7 @@ def export_campaign_poster(
         "headline": headline,
         "subline": subline,
         "cta": cta,
-        "accent_rgb": accent_rgb,
+        "accent_rgb": palette["primary"],
         "is_live": is_live,
         "live_score": live_score,
         "is_vip": is_vip,

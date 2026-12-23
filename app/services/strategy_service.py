@@ -203,7 +203,7 @@ def _build_fallback_marketing_brief(
         ("À vous de faire la différence !", f"Choc décisif en {lead_comp} — placez votre pronostic avant le coup d'envoi.", "PARIER MAINTENANT"),
         ("Le stade tremble déjà !", f"{lead_match} s'annonce électrique en {lead_comp}. Choisissez votre camp.", "JOUER MAINTENANT"),
         ("Faites confiance à votre instinct !", f"Les cotes officielles de {lead_comp} sont prêtes. Tentez le grand coup.", "TENTER MA CHANCE"),
-        ("Chaque seconde peut tout changer !", f"Vivez l'intensité de {lead_match} avec des cotes boostées sur l'affiche.", "ENTRER DANS LE JEU"),
+        ("Chaque seconde peut tout changer !", f"Vivez l'intensité de {lead_match} avec les cotes officielles en direct.", "ENTRER DANS LE JEU"),
     ]
     _h_fr, _s_fr, _c_fr = _fr_variants[_angle_seed % len(_fr_variants)]
     if clean_promo:
