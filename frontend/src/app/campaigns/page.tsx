@@ -831,15 +831,15 @@ export default function CampaignsPage() {
                         </h3>
                       </div>
                       <span className="rounded-full bg-slate-100 px-2.5 py-0.5 text-[11px] font-semibold text-slate-600">
-                        1200 × 675 · PNG
+                        1080 × 1080 · PNG
                       </span>
                     </div>
-                    <div className="overflow-hidden rounded-xl border border-slate-200 bg-slate-950">
+                    <div className="flex justify-center overflow-hidden rounded-xl border border-slate-200 bg-slate-950 p-3 sm:p-5">
                       {/* eslint-disable-next-line @next/next/no-img-element */}
                       <img
                         src={posterPreviewUrl}
                         alt={selected.brief.brief_title}
-                        className="h-auto w-full object-cover"
+                        className="max-h-[580px] w-auto max-w-full rounded-lg object-contain shadow-lg"
                       />
                     </div>
                   </section>

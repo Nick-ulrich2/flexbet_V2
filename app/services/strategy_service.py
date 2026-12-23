@@ -552,6 +552,7 @@ Rédige le MarketingBriefV2 complet pour cette enseigne :
         output_path=poster_path,
         brand_meta=tenant,
         featured_match_raw=lead_match_raw,
+        featured_matches_raw=matches[:3],
         kpi_meta=kpi_meta,
         promo_note=(req.promo_note or ""),
         enable_ai_backdrop=(generator_fn is None),

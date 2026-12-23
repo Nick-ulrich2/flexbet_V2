@@ -537,7 +537,7 @@ class TestDay7ArchitectureAndScale(unittest.TestCase):
                     "american_football", "NCAAF", "Miami vs Delaware", cfg, cache_dir=cache_dir
                 )
             self.assertIsNotNone(first_img)
-            self.assertEqual(first_img.size, (1200, 675))
+            self.assertEqual(first_img.size, (1080, 1080))
             cached_files = list(cache_dir.glob("v3_american_football_*.jpg"))
             self.assertEqual(len(cached_files), 1)
 
@@ -688,9 +688,9 @@ class TestDay7ArchitectureAndScale(unittest.TestCase):
             }
             self.assertGreaterEqual(len(copies), 2)
 
-            # Vérifie que les 5 layouts produisent 5 flyers distincts.
+            # Vérifie que les 5 layouts carrés 1080x1080 produisent 5 flyers distincts.
             rendered = []
-            for lay in ("matchday_stadium", "diagonal_split", "diagonal_split_reverse", "center_hero", "live_electric"):
+            for lay in ("diagonal_clash", "stadium_hero", "vertical_split", "banner_crest", "gameweek_slate"):
                 lp = export_campaign_poster(
                     brief=dirty_brief,
                     output_path=root / f"{lay}.png",
@@ -699,16 +699,22 @@ class TestDay7ArchitectureAndScale(unittest.TestCase):
                         "competition": "Premier League",
                         "home_team": "Arsenal",
                         "away_team": "Liverpool",
-                        "match_status": "live" if lay == "live_electric" else "upcoming",
-                        "live_score": {"home": 2, "away": 1} if lay == "live_electric" else None,
+                        "match_status": "live" if lay == "diagonal_clash" else "upcoming",
+                        "live_score": {"home": 2, "away": 1} if lay == "diagonal_clash" else None,
                         "odds": {"1": 2.15, "X": 3.30, "2": 3.10},
                         "kickoff_at_utc": "2026-12-26T20:00:00Z",
                     },
+                    featured_matches_raw=[
+                        {"competition": "Premier League", "home_team": "Arsenal", "away_team": "Liverpool", "odds": {"1": 2.15, "X": 3.30, "2": 3.10}},
+                        {"competition": "Premier League", "home_team": "Chelsea", "away_team": "Newcastle", "odds": {"1": 2.05, "X": 3.45, "2": 3.40}},
+                    ],
                     kpi_meta={"language": "fr"},
                     enable_ai_backdrop=False,
                     unsplash_cache_dir=cache_dir,
                     layout_override=lay,
                 )
+                with Image.open(lp) as im_check:
+                    self.assertEqual(im_check.size, (1080, 1080))
                 rendered.append(lp.read_bytes())
                 self.assertTrue(rendered[-1].startswith(b"\x89PNG"))
             self.assertEqual(len(set(rendered)), 5)
@@ -840,17 +846,40 @@ class TestDay7ArchitectureAndScale(unittest.TestCase):
                 "odds": {"1": 2.15, "X": 3.30, "2": 3.10},
                 "kickoff_at_utc": "2026-12-26T20:00:00Z",
             }
-            for lay in ("matchday_stadium", "diagonal_split", "diagonal_split_reverse", "center_hero", "live_electric"):
+            # Test fetch_league_badge (mock TheSportsDB lookupleague + cache disque).
+            from app.ai.team_badges import fetch_league_badge
+
+            league_dir = root / "leagues"
+            lg_search = MagicMock(status_code=200)
+            lg_search.json.return_value = {
+                "leagues": [{"strLeague": "English Premier League", "strBadge": "https://r2.thesportsdb.com/epl.png"}]
+            }
+            lg_client = MagicMock()
+            lg_client.get.side_effect = [lg_search, MagicMock(status_code=200, content=arsenal_png)]
+            lg_cm = MagicMock()
+            lg_cm.__enter__.return_value = lg_client
+            with patch("app.ai.team_badges.httpx.Client", return_value=lg_cm):
+                lg_img = fetch_league_badge("Premier League", settings=cfg, cache_dir=league_dir)
+            self.assertIsNotNone(lg_img)
+            self.assertTrue((league_dir / "premier_league.png").exists())
+
+            with patch("app.ai.team_badges.httpx.Client") as lg_cls_cached:
+                self.assertIsNotNone(fetch_league_badge("Premier League", settings=cfg, cache_dir=league_dir))
+                lg_cls_cached.assert_not_called()
+
+            for lay in ("diagonal_clash", "stadium_hero", "vertical_split", "banner_crest", "gameweek_slate"):
                 with_badges = export_campaign_poster(
                     brief=brief,
                     output_path=root / f"{lay}_badges.png",
                     brand_meta={"name": "Plateforme Bet 1", "primary_color": "#B10036", "payment_methods": ["EcoCash"]},
                     featured_match_raw=match,
+                    featured_matches_raw=[match],
                     kpi_meta={"language": "fr"},
                     enable_ai_backdrop=True,
                     settings=cfg,
                     unsplash_cache_dir=root / "empty_unsplash",
                     badge_cache_dir=badge_dir,
+                    league_cache_dir=league_dir,
                     layout_override=lay,
                 )
                 without_badges = export_campaign_poster(
@@ -858,6 +887,7 @@ class TestDay7ArchitectureAndScale(unittest.TestCase):
                     output_path=root / f"{lay}_nobadges.png",
                     brand_meta={"name": "Plateforme Bet 1", "primary_color": "#B10036", "payment_methods": ["EcoCash"]},
                     featured_match_raw=match,
+                    featured_matches_raw=[match],
                     kpi_meta={"language": "fr"},
                     enable_ai_backdrop=False,
                     settings=cfg,

@@ -31,9 +31,64 @@ from app.core.config import PROJECT_ROOT, Settings, get_settings
 logger = logging.getLogger(__name__)
 
 DEFAULT_BADGE_CACHE_DIR = PROJECT_ROOT / "data" / "cache" / "badges"
+DEFAULT_LEAGUE_CACHE_DIR = DEFAULT_BADGE_CACHE_DIR / "leagues"
 _MISSES_FILE = "_misses.json"
 _MISS_TTL_SECONDS = 86_400.0  # 24 heures
 _BADGE_MAX_SIZE = 220
+
+# IDs officiels TheSportsDB V1 des principales compétitions gérées par The Odds API.
+_COMPETITION_TO_LEAGUE_ID: dict[str, str] = {
+    "premier league": "4328",
+    "epl": "4328",
+    "championship": "4329",
+    "league 1": "4396",
+    "league 2": "4397",
+    "efl cup": "4570",
+    "uefa champions league": "4480",
+    "uefa europa league": "4481",
+    "uefa europa conference league": "5071",
+    "uefa nations league": "4490",
+    "la liga": "4335",
+    "la liga 2": "4400",
+    "copa del rey": "4483",
+    "serie a": "4332",
+    "serie b": "4394",
+    "coppa italia": "4506",
+    "bundesliga": "4331",
+    "bundesliga 2": "4399",
+    "dfb-pokal": "4488",
+    "ligue 1": "4334",
+    "coupe de france": "4484",
+    "eredivisie": "4337",
+    "primeira liga": "4344",
+    "mls": "4346",
+    "saudi pro league": "4668",
+    "j league": "4633",
+    "a-league": "4356",
+    "swiss superleague": "4675",
+    "turkey super league": "4339",
+    "belgium first div": "4338",
+    "premiership - scotland": "4330",
+    "ekstraklasa": "4422",
+    "super league - greece": "4336",
+    "nba": "4387",
+    "ncaab": "4607",
+    "euroleague": "4546",
+    "nbl": "4424",
+    "nfl": "4391",
+    "ncaaf": "4479",
+    "nhl": "4380",
+    "ahl": "4432",
+    "shl": "4502",
+    "liiga": "4920",
+    "nrl": "4416",
+    "afl": "4456",
+    "six nations": "4714",
+    "big bash": "4461",
+    "mma": "4443",
+    "ufc": "4443",
+    "boxing": "4445",
+}
 
 _THEME_TO_SPORTSDB_SPORT: dict[str, tuple[str, ...]] = {
     "football": ("soccer",),
@@ -194,4 +249,78 @@ def fetch_team_badge(
                 return rgba.copy()
     except Exception as exc:
         logger.debug("Blason TheSportsDB ignoré pour '%s' : %s", clean_name, exc)
+        return None
+
+
+def _resolve_league_id(competition: str) -> str | None:
+    """Trouve l'identifiant TheSportsDB d'une compétition par correspondance exacte ou préfixe."""
+    comp_low = (competition or "").strip().lower()
+    if not comp_low:
+        return None
+    if comp_low in _COMPETITION_TO_LEAGUE_ID:
+        return _COMPETITION_TO_LEAGUE_ID[comp_low]
+    for key, lid in _COMPETITION_TO_LEAGUE_ID.items():
+        if key in comp_low:
+            return lid
+    return None
+
+
+def fetch_league_badge(
+    competition: str,
+    settings: Settings | None = None,
+    cache_dir: Path | None = None,
+) -> Image.Image | None:
+    """Retourne le logo PNG RGBA officiel d'une compétition (cache disque + TheSportsDB lookupleague)."""
+    clean_comp = (competition or "").strip()
+    if not clean_comp:
+        return None
+
+    resolved_cache = cache_dir or DEFAULT_LEAGUE_CACHE_DIR
+    slug = _slugify_team(clean_comp)
+    cached_path = resolved_cache / f"{slug}.png"
+    if cached_path.exists() and cached_path.stat().st_size > 200:
+        try:
+            with Image.open(cached_path) as img:
+                return img.convert("RGBA").copy()
+        except OSError:
+            pass
+
+    if _is_recent_miss(resolved_cache, slug):
+        return None
+
+    league_id = _resolve_league_id(clean_comp)
+    if not league_id:
+        return None
+
+    cfg = settings or get_settings()
+    api_key = (cfg.thesportsdb_api_key or "").strip()
+    if not api_key:
+        return None
+
+    lookup_url = f"https://www.thesportsdb.com/api/v1/json/{api_key}/lookupleague.php"
+    try:
+        resolved_cache.mkdir(parents=True, exist_ok=True)
+        with httpx.Client(timeout=6.0) as client:
+            resp = client.get(lookup_url, params={"id": league_id})
+            if resp.status_code != 200:
+                return None
+            leagues = (resp.json() or {}).get("leagues")
+            if not isinstance(leagues, list) or not leagues:
+                _record_miss(resolved_cache, slug)
+                return None
+            item = leagues[0] if isinstance(leagues[0], dict) else {}
+            badge_url = str(item.get("strBadge") or item.get("strLogo") or "").strip()
+            if not badge_url:
+                _record_miss(resolved_cache, slug)
+                return None
+            img_resp = client.get(badge_url)
+            if img_resp.status_code != 200 or not img_resp.content:
+                return None
+            with Image.open(io.BytesIO(img_resp.content)) as loaded:
+                rgba = loaded.convert("RGBA")
+                rgba.thumbnail((200, 200), Image.Resampling.LANCZOS)
+                rgba.save(cached_path, "PNG", optimize=True)
+                return rgba.copy()
+    except Exception as exc:
+        logger.debug("Logo ligue TheSportsDB ignoré pour '%s' : %s", clean_comp, exc)
         return None
