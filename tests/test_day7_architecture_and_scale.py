@@ -688,12 +688,12 @@ class TestDay7ArchitectureAndScale(unittest.TestCase):
             }
             self.assertGreaterEqual(len(copies), 2)
 
-            # Vérifie que les 5 layouts multi-formats produisent 5 flyers distincts aux bonnes dimensions.
-            from app.ai.poster_exporter import LAYOUT_DIMENSIONS
+            # Vérifie que les 4 layouts agence multi-formats produisent 4 flyers distincts aux bonnes dimensions.
+            from app.ai.agency_poster import AGENCY_LAYOUT_DIMENSIONS
 
             rendered = []
             observed_sizes = set()
-            for lay in ("diagonal_clash", "stadium_hero", "vertical_split", "banner_crest", "gameweek_slate"):
+            for lay in ("agency_clash_square", "agency_broadcast_wide", "agency_banner_crest", "agency_gameweek_slate"):
                 lp = export_campaign_poster(
                     brief=dirty_brief,
                     output_path=root / f"{lay}.png",
@@ -702,8 +702,8 @@ class TestDay7ArchitectureAndScale(unittest.TestCase):
                         "competition": "Premier League",
                         "home_team": "Arsenal",
                         "away_team": "Liverpool",
-                        "match_status": "live" if lay == "diagonal_clash" else "upcoming",
-                        "live_score": {"home": 2, "away": 1} if lay == "diagonal_clash" else None,
+                        "match_status": "live" if lay == "agency_clash_square" else "upcoming",
+                        "live_score": {"home": 2, "away": 1} if lay == "agency_clash_square" else None,
                         "odds": {"1": 2.15, "X": 3.30, "2": 3.10},
                         "kickoff_at_utc": "2026-12-26T20:00:00Z",
                     },
@@ -717,15 +717,14 @@ class TestDay7ArchitectureAndScale(unittest.TestCase):
                     layout_override=lay,
                 )
                 with Image.open(lp) as im_check:
-                    self.assertEqual(im_check.size, LAYOUT_DIMENSIONS[lay])
+                    self.assertEqual(im_check.size, AGENCY_LAYOUT_DIMENSIONS[lay])
                     observed_sizes.add(im_check.size)
                 rendered.append(lp.read_bytes())
                 self.assertTrue(rendered[-1].startswith(b"\x89PNG"))
-            self.assertEqual(len(set(rendered)), 5)
-            # Doit inclure au moins un carré, un paysage et un portrait.
+            self.assertEqual(len(set(rendered)), 4)
+            # Doit inclure carré, paysage et portrait.
             self.assertIn((1080, 1080), observed_sizes)
             self.assertIn((1280, 720), observed_sizes)
-            self.assertIn((1200, 750), observed_sizes)
             self.assertIn((1080, 1350), observed_sizes)
 
             # Vérifie que 2 appels successifs Unsplash sur le MÊME match écartent le photo_id déjà utilisé.
@@ -876,7 +875,7 @@ class TestDay7ArchitectureAndScale(unittest.TestCase):
                 self.assertIsNotNone(fetch_league_badge("Premier League", settings=cfg, cache_dir=league_dir))
                 lg_cls_cached.assert_not_called()
 
-            for lay in ("diagonal_clash", "stadium_hero", "vertical_split", "banner_crest", "gameweek_slate"):
+            for lay in ("agency_clash_square", "agency_broadcast_wide", "agency_banner_crest", "agency_gameweek_slate"):
                 with_badges = export_campaign_poster(
                     brief=brief,
                     output_path=root / f"{lay}_badges.png",

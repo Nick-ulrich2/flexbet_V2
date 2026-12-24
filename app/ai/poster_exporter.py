@@ -152,7 +152,7 @@ _EN_MONTHS = {
 
 _B2C_VARIANTS_FR: dict[str, list[tuple[str, str, str]]] = {
     "live": [
-        ("LE MATCH S'EMBALLE !", "Les cotes évoluent à chaque action. Validez votre pari en direct avant le prochain but !", "PARIER EN DIRECT"),
+        ("LE MATCH S'EMBALLE !", "Les cotes évoluent à chaque action. Validez votre pari en direct avant le moment décisif !", "PARIER EN DIRECT"),
         ("TOUT SE JOUE MAINTENANT !", "Profitez de la tension du live et saisissez les meilleures cotes instantanément.", "MISER EN LIVE"),
         ("ADRÉNALINE EN DIRECT !", "Le moment décisif approche. Placez votre pronostic live et vibrez à chaque seconde.", "JOUER EN DIRECT"),
     ],
@@ -1674,7 +1674,9 @@ def export_campaign_poster(
         if team_b:
             badge_b = fetch_team_badge(team_b, theme_name=theme_name, settings=cfg, cache_dir=badge_cache_dir)
 
-    if layout == "gameweek_slate":
+    if layout in ("gameweek_slate", "agency_gameweek_slate") or (
+        layout_override and "gameweek" in str(layout_override).lower()
+    ):
         for idx, m in enumerate(raw_list[:3]):
             ta = str(m.get("home_team") or team_a)
             tb = str(m.get("away_team") or team_b)
@@ -1709,6 +1711,40 @@ def export_campaign_poster(
     raw_payments = brand_meta.get("payment_methods")
     payments = [str(p) for p in raw_payments] if isinstance(raw_payments, list) and raw_payments else list(brief.local_payment_integration[:4])
     platform_label = _resolve_platform_display_label(brand_meta, brand_name)
+
+    # Moteur principal V3 niveau agence (HTML/CSS + Playwright/Chromium + Gemini Image).
+    try:
+        from app.ai.agency_poster import export_agency_poster
+
+        return export_agency_poster(
+            brief=brief,
+            output_path=output_path,
+            brand_meta=brand_meta,
+            competition=competition,
+            team_a=team_a,
+            team_b=team_b,
+            badge_a=badge_a,
+            badge_b=badge_b,
+            league_badge=league_badge,
+            slate_matches=slate_matches,
+            odds_map=odds_map,
+            kickoff_raw=kickoff_raw,
+            headline=headline,
+            subline=subline,
+            cta=cta,
+            payments=payments,
+            platform_label=platform_label,
+            theme_name=theme_name,
+            is_live=is_live,
+            live_score=live_score,
+            is_en=is_en,
+            enable_ai_backdrop=enable_ai_backdrop,
+            settings=cfg,
+            layout_override=str(layout_override) if layout_override else None,
+            fallback_photo=photo_bg,
+        )
+    except Exception as agency_exc:
+        logger.warning("Rendu agence HTML/CSS indisponible (%s) — repli Pillow sécurisé.", agency_exc)
 
     ctx: dict[str, Any] = {
         "size": size,

@@ -65,7 +65,7 @@ class Settings(BaseModel):
     gemini_api_key: str = os.getenv("GEMINI_API_KEY", "").strip()
     gemini_dev_model: str = os.getenv("GEMINI_DEV_MODEL", "gemini-3.5-flash-lite").strip()
     gemini_prod_models: list[str] = _split_csv_env_list(
-        os.getenv("GEMINI_PROD_MODELS", "gemini-3.5-flash-lite,gemini-3.5-flash")
+        os.getenv("GEMINI_PROD_MODELS", "gemini-4-hydrogen,gemini-3.8-flash,gemini-3.5-flash-lite")
     )
     # Temps maximal d'attente pour un appel Gemini (25 000 ms = 25 secondes).
     gemini_timeout_ms: int = int(os.getenv("GEMINI_TIMEOUT_MS", "25000") or "25000")
